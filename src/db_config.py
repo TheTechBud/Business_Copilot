@@ -5,7 +5,7 @@ from getpass import getpass
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-SQL_DIR = PROJECT_DIR / "sql"
+SQL_DIR = PROJECT_DIR
 
 DB_SETTINGS = {
     "host": os.environ.get("PGHOST", "localhost"),

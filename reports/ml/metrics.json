@@ -1,0 +1,137 @@
+{
+  "loans": 682,
+  "trouble_loans": 76,
+  "base_rate": 0.11143695014662756,
+  "selected_model": "random forest",
+  "cv_repeats": 5,
+  "cv_results": {
+    "baseline: always the base rate": {
+      "roc_auc_mean": 0.5,
+      "roc_auc_std": 0.0,
+      "pr_auc_mean": 0.11143194504079004,
+      "pr_auc_std": 0.002696277271857706,
+      "folds": 5
+    },
+    "baseline: logistic regression, loan terms only": {
+      "roc_auc_mean": 0.6557084631712055,
+      "roc_auc_std": 0.0688150133847348,
+      "pr_auc_mean": 0.24788408846942306,
+      "pr_auc_std": 0.0836239569989012,
+      "folds": 25
+    },
+    "logistic regression": {
+      "roc_auc_mean": 0.8431282120760512,
+      "roc_auc_std": 0.05913249532672005,
+      "pr_auc_mean": 0.5582107799671719,
+      "pr_auc_std": 0.10926842673336659,
+      "folds": 25
+    },
+    "decision tree": {
+      "roc_auc_mean": 0.8085320981800116,
+      "roc_auc_std": 0.048658079864649026,
+      "pr_auc_mean": 0.3605849794578937,
+      "pr_auc_std": 0.06661122442639308,
+      "folds": 25
+    },
+    "random forest": {
+      "roc_auc_mean": 0.8870512125728223,
+      "roc_auc_std": 0.048340513255989814,
+      "pr_auc_mean": 0.6583266353985789,
+      "pr_auc_std": 0.09881993687447069,
+      "folds": 25
+    },
+    "gradient boosting": {
+      "roc_auc_mean": 0.8733119947613242,
+      "roc_auc_std": 0.05188798161540715,
+      "pr_auc_mean": 0.6548653048171318,
+      "pr_auc_std": 0.09559844555743917,
+      "folds": 25
+    }
+  },
+  "time_based_check": {
+    "train_loans": 328,
+    "train_trouble": 46,
+    "test_loans": 196,
+    "test_trouble": 26,
+    "random forest": {
+      "roc_auc": 0.9072398190045249,
+      "pr_auc": 0.6525172334989624
+    },
+    "baseline: logistic regression, loan terms only": {
+      "roc_auc": 0.7097285067873303,
+      "pr_auc": 0.28244948509901535
+    }
+  },
+  "flag_rule_top20": {
+    "flagged_loans": 136,
+    "true_positives": 55,
+    "false_positives": 81,
+    "false_negatives": 21,
+    "true_negatives": 525,
+    "recall": 0.7236842105263158,
+    "precision": 0.40441176470588236,
+    "lift": 3.6290634674922604
+  },
+  "risk_deciles": [
+    {
+      "decile": 1,
+      "loans": 68,
+      "trouble": 42,
+      "observed_rate": 0.6176470588235294
+    },
+    {
+      "decile": 2,
+      "loans": 68,
+      "trouble": 13,
+      "observed_rate": 0.19117647058823528
+    },
+    {
+      "decile": 3,
+      "loans": 68,
+      "trouble": 7,
+      "observed_rate": 0.10294117647058823
+    },
+    {
+      "decile": 4,
+      "loans": 68,
+      "trouble": 5,
+      "observed_rate": 0.07352941176470588
+    },
+    {
+      "decile": 5,
+      "loans": 69,
+      "trouble": 4,
+      "observed_rate": 0.057971014492753624
+    },
+    {
+      "decile": 6,
+      "loans": 68,
+      "trouble": 1,
+      "observed_rate": 0.014705882352941176
+    },
+    {
+      "decile": 7,
+      "loans": 68,
+      "trouble": 3,
+      "observed_rate": 0.04411764705882353
+    },
+    {
+      "decile": 8,
+      "loans": 68,
+      "trouble": 1,
+      "observed_rate": 0.014705882352941176
+    },
+    {
+      "decile": 9,
+      "loans": 68,
+      "trouble": 0,
+      "observed_rate": 0.0
+    },
+    {
+      "decile": 10,
+      "loans": 69,
+      "trouble": 0,
+      "observed_rate": 0.0
+    }
+  ]
+}

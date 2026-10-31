@@ -1,7 +1,18 @@
+# Python
 .venv/
 __pycache__/
+*.pyc
+
+# Secrets - never commit
 .env
-.env.*
-!.env.example
+
+# Raw data: large (trans.asc is ~69 MB) and re-downloadable. Document where to get it in the README.
 Data/raw/
-Dont_upload/
+
+# Local logs / OS files
+logs/
+Thumbs.db
+.DS_Store
+
+# Trained models are rebuilt by src\train_loan_risk.py (reports\ml is kept: it holds the figures and metrics)
+models/

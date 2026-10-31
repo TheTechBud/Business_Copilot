@@ -1,0 +1,7 @@
+,roc_auc_mean,roc_auc_std,pr_auc_mean,pr_auc_std,folds,recall_top20
+baseline: always the base rate,0.5,0.0,0.111,0.003,5.0,0.197
+"baseline: logistic regression, loan terms only",0.656,0.069,0.248,0.084,25.0,0.395
+logistic regression,0.843,0.059,0.558,0.109,25.0,0.632
+decision tree,0.809,0.049,0.361,0.067,25.0,0.711
+random forest,0.887,0.048,0.658,0.099,25.0,0.724
+gradient boosting,0.873,0.052,0.655,0.096,25.0,0.697
