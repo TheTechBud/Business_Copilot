@@ -1,0 +1,9 @@
+region,fine,trouble,loans,rate,ci_low,ci_high
+Prague,77,7,84,0.0833,0.041,0.1622
+central Bohemia,80,10,90,0.1111,0.0615,0.1926
+east Bohemia,75,9,84,0.1071,0.0574,0.1912
+north Bohemia,60,1,61,0.0164,0.0029,0.0872
+north Moravia,99,18,117,0.1538,0.0996,0.2301
+south Bohemia,51,9,60,0.15,0.081,0.2611
+south Moravia,116,13,129,0.1008,0.0598,0.1648
+west Bohemia,48,9,57,0.1579,0.0854,0.2736

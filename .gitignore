@@ -1,18 +1,56 @@
-# Python
+# Python & Environments
 .venv/
+venv/
+ENV/
+env/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
 
-# Secrets - never commit
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.code-workspace
+
+# Secrets & Local Config (Never commit real credentials)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
-# Raw data: large (trans.asc is ~69 MB) and re-downloadable. Document where to get it in the README.
-Data/raw/
+# Private / Do Not Upload folders & documentation
+Dont_upload/
+dont_upload/
 
-# Local logs / OS files
+# Raw Data (large Berka files & unverified license data)
+Data/
+data/
+*.asc
+*.csv.gz
+
+# Trained Models & Serialized Artifacts (reproducible via scripts)
+models/
+*.joblib
+*.pkl
+
+# Dashboard Power BI files (embeds data)
+dashboard/*.pbix
+*.pbix
+
+# Local logs, temp and OS files
 logs/
+*.log
 Thumbs.db
 .DS_Store
 
-# Trained models are rebuilt by src\train_loan_risk.py (reports\ml is kept: it holds the figures and metrics)
-models/
+# Docker database seed dumps (not committed)
+docker/db/seed/
+*.dump
+*.sql.gz
+
+# Dependency lock (optional local tracking)
+# requirements.lock.txt

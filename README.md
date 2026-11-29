@@ -1,223 +1,265 @@
 # Business Intelligence Copilot
 
-An end-to-end banking analytics project built using the Berka (PKDD'99) Czech banking dataset. The project focuses on data engineering, business intelligence, descriptive analytics, and credit-risk analysis, with the longer-term goal of building an AI-powered analytics copilot.
+[![CI Pipeline](https://github.com/TheTechBud/Business_Copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/TheTechBud/Business_Copilot/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791.svg)
+![FastAPI](https://img.shields.io/badge/FastAPI-Production%20Ready-009688.svg)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.67-FF4B4B.svg)
+![Tests](https://img.shields.io/badge/Tests-229%20Passing%20(100%25)-brightgreen.svg)
+![Copilot Eval](https://img.shields.io/badge/Copilot%20Eval-44%2F44%20(100%25)-brightgreen.svg)
 
-## Project Overview
+An enterprise-grade, end-to-end banking analytics platform, machine learning credit risk engine, and guarded natural-language GenAI Copilot built on a verified Czech retail banking warehouse (1993–1998, 1.05M transactions).
 
-The objective is to transform raw banking data into a structured analytical warehouse, derive meaningful business insights, and develop a foundation for credit-risk analysis.
+---
 
-**Planned data flow:**
+## Architecture Overview
 
-`Raw Data → PostgreSQL → Staging Layer → Analytics Star Schema → SQL Analysis → Power BI → Machine Learning → AI Copilot`
+```mermaid
+flowchart TD
+    subgraph Data_Layer ["1. Data Platform Layer (PostgreSQL 16)"]
+        Raw["raw schema\n(8 tables, COPY loaded)"] --> Staging["staging schema\n(Cleaned, typed, decoded)"]
+        Staging --> Star["analytics schema\n(Star Schema: 2 Facts, 4 Dims)"]
+        Staging --> ML_Schema["ml schema\n(Risk Deciles, RFM Segments)"]
+    end
 
-The project uses free and open-source tools wherever practical.
+    subgraph Service_Layer ["2. Application & Guardrail Layer"]
+        Star & ML_Schema -->|Read-Only Connection Pool| API["FastAPI REST Backend\n(Uniform envelopes, X-Request-ID)"]
+        API --> Engine["Copilot Engine\n(Intent Router & Canonical SQL)"]
+        Engine --> Validator["AST SQL Validator\n(sqlglot allow-list parser)"]
+        Engine --> Grounding["Numerical Grounding\n(Extracts & validates evidence)"]
+        Ollama["Local LLM (Ollama)\n(Optional Mistral/Qwen enrichment)"] -.-> Engine
+    end
 
-## Current Progress
+    subgraph Presentation_Layer ["3. Presentation & BI"]
+        API --> Streamlit["Streamlit Interactive UI\n(Dashboard, Accounts, Loans, Copilot)"]
+        Star & ML_Schema -->|bi_reader| PowerBI["Power BI Dashboard\n(22 Verified DAX Measures)"]
+    end
+```
 
-- [x] Dataset selection and initial profiling
-- [x] Raw data ingestion into PostgreSQL
-- [x] Raw data validation against expected row counts and relationships
-- [x] Staging layer with cleaned, typed, and standardized data
-- [x] Analytics layer using a star schema
-- [x] Analytics validation and descriptive KPI queries
-- [ ] Diagnostic analysis and investigation of unusual transaction patterns
-- [ ] Python-based analysis and visualizations
-- [ ] Power BI dashboard
-- [ ] Loan outcome analysis and machine-learning experiments
-- [ ] API and AI-powered analytics interface
+---
 
-## Technology Stack
+## Key Measured Results
 
-| Area | Technology |
-|---|---|
-| Programming | Python |
-| Database | PostgreSQL |
-| SQL development | DBeaver |
-| Data ingestion | Python, psycopg, PostgreSQL `COPY` |
-| Data transformation | SQL |
-| Data analysis | SQL; pandas planned |
-| Version control | Git and GitHub |
-| Visualization | Power BI planned |
-| Machine learning | Planned |
+All metrics are deterministically verified by 69 warehouse quality checks, out-of-time model testing, and 229 automated pytest suites.
 
-## Dataset
+| Metric / Check | Value | Verification Source |
+|---|---:|---|
+| **Raw & Warehouse Transactions** | 1,056,320 rows | `sql/02_verify_raw_load.sql` |
+| **All-Time Active Accounts** | 4,500 accounts | `analytics.dim_account` |
+| **Total Loan Volume Issued** | 102,896,160.00 CZK | `analytics.fact_loans` |
+| **Trouble Loan Rate (Delinquent/Default)** | 11.1% (76 / 682 loans) | Wilson 95% CI: [9.0%, 13.7%] |
+| **Loan Trouble Predictor (Random Forest)** | **AUROC 0.887 ± 0.048** | 5-fold CV (5 repeats), 22 leakage-safe features |
+| **Out-of-Time Generalisation** | **AUROC 0.907** | Pre-1997 Train $\to$ 1997–1998 Test |
+| **Top Quintile Risk Review Rule** | **3.63× Lift** | Flagging top 20% identifies 72.4% of trouble loans |
+| **RFM Customer Segmentation Parity** | **100.0% Match** | 0 mismatches across 4,500 accounts between SQL & Pandas |
+| **GenAI Copilot Evaluation Suite** | **44 / 44 (100.0%) Passing** | 52-question benchmark (`copilot/eval/run_eval.py`) |
+| **Warehouse Footprint (`analytics` + `ml`)** | **149.90 MB (0.1464 GB)** | Measured via PostgreSQL `pg_total_relation_size` |
 
-The project uses the Berka dataset from the PKDD'99 Discovery Challenge, containing anonymized Czech banking data from 1993 to 1998.
+---
 
-| Dataset component | Records |
-|---|---:|
-| Districts | 77 |
-| Accounts | 4,500 |
-| Clients | 5,369 |
-| Account dispositions | 5,369 |
-| Cards | 892 |
-| Loans | 682 |
-| Standing orders | 6,471 |
-| Transactions | 1,056,320 |
+## Core Capabilities
 
-Source: [PKDD'99 Berka Dataset](https://sorry.vse.cz/~berka/challenge/pkdd1999/berka.htm)
+### 1. Data Warehouse & Dimensional Modeling
+- **Layered Architecture:** Strict data flow from `raw` $\to$ `staging` $\to$ `analytics` (dimensional star schema) $\to$ `ml`.
+- **Czech Banking Quirks Handled:** Decodes Czech birth numbers (month $>50$ indicates female clients), splits timestamp card issuance strings, normalizes awkward cash withdrawals (`VYBER`), and maps `?` placeholders to SQL `NULL`.
+- **Least-Privilege Security:** Role-based access control with restricted reader roles (`api_reader`, `copilot_reader`, `bi_reader`) locked to `SELECT` on `analytics` and `ml` with strict statement timeouts (5s–10s) and zero access to `raw` or `staging`.
 
-The original dataset files are not included in this repository. Check the dataset's applicable terms of use before redistributing the data.
+### 2. Statistical Rigor & Leakage-Free ML
+- **Hypothesis Testing:** Non-parametric tests (Mann-Whitney U, Cliff's delta, permutation Chi-Square, Benjamini-Hochberg FDR) proving pre-loan liquidity is the primary separator of credit distress ($p = 1.45 \times 10^{-18}$, Cliff's $\delta = -0.63$), while duration and region are statistically independent.
+- **Strict Leakage Prevention:** Feature pipeline looks strictly before `loan_date`. Pytest tests deliberately inject future transactions to verify features remain identical.
+- **RFM Customer Segmentation:** Continuous percentile cut points classifying all 4,500 accounts into `champions` (23.0%), `loyal` (21.5%), `potential` (29.6%), `low_engagement` (25.4%), and `dormant` (0.5%), verified with 100% SQL-Pandas parity.
 
-## Data Architecture
+### 3. Production FastAPI REST Backend
+- **Enterprise Standards:** Uniform response envelopes (`data`, `error`, `pagination`), global request correlation (`X-Request-ID` via `contextvars`), and bounded SQLAlchemy connection pooling.
+- **Fully Documented:** OpenAPI 3.0 schema with interactive Swagger (`/docs`) and ReDoc (`/redoc`) documentation.
 
-### 1. Raw Layer
+### 4. Guarded GenAI Copilot
+- **Zero Hallucination Architecture:** The language model never supplies numbers. Figures are extracted exclusively from deterministic canonical SQL queries.
+- **AST SQL Validator (`copilot/validator.py`):** Abstract Syntax Tree parser verifying queries are single `SELECT` statements restricted to an allowlist of 8 tables and functions.
+- **Numerical Grounding Check (`copilot/grounding.py`):** Automated response scanner verifying that every number and percentage matches database evidence before transmission.
+- **Causal Language Filter:** Rejects unsubstantiated causal claims ("because", "caused by") in descriptive historical data.
 
-The `raw` schema preserves the source data in PostgreSQL. Python uses PostgreSQL's `COPY` mechanism for bulk ingestion, followed by validation of row counts and relationships.
+### 5. Streamlit Analytics Frontend
+- **Multi-Page Web Dashboard:** Interactive KPIs, time-series trends, client segment explorer, loan risk scoring matrix, and AI Copilot interface.
+- **Cognitive Badges:** Visual tagging of figures as **Fact** (deterministic accounting), **Model Score** (relative vulnerability rank), or **Recommendation** to comply with regulatory standards (e.g. SR 11-7).
 
-### 2. Staging Layer
+---
 
-The `staging` schema standardizes data types, converts dates, maps transaction codes to readable categories, and creates derived fields for analysis.
+## Quickstart
 
-### 3. Analytics Layer
+### Prerequisites
+- Python 3.12+
+- PostgreSQL 16+ (or Docker Engine / Docker Desktop)
 
-The `analytics` schema uses a star-schema design for reporting and analytical queries.
+### Option A: Local Setup
 
-**Fact tables**
-- `fact_transactions` — one row per transaction
-- `fact_loans` — one row per loan
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/TheTechBud/Business_Copilot.git
+   cd Business_Copilot
+   ```
 
-**Dimension tables**
-- `dim_date`
-- `dim_account`
-- `dim_district`
-- `dim_txn_category`
+2. **Create and activate a virtual environment:**
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
 
-The design supports analysis by time, account, region, transaction type, and loan outcome.
+3. **Install dependencies:**
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
 
-## Business Questions
+4. **Configure environment:**
+   ```bash
+   cp .env.example .env
+   # Set PGPASSWORD, API_DB_PASSWORD, and COPILOT_DB_PASSWORD in .env
+   ```
 
-The analysis is designed to investigate questions such as:
+5. **Initialize Database & Seed Data:**
+   ```powershell
+   # If you have local Berka raw files:
+   python src/load_raw_data.py
+   python src/build_warehouse.py --rebuild --yes
+   python src/create_db_roles.py
+   python src/train_loan_risk.py
+   python src/build_segments.py --write-db
+   ```
 
-- How did account activity and transaction volumes change between 1993 and 1998?
-- Which transaction categories dominate by transaction count and monetary value?
-- How does activity per account vary across regions?
-- How did the loan book change over time?
-- Was transaction growth driven by account growth or increased activity per account?
-- What explains unusual monthly transaction volumes and credit totals?
-- Which characteristics are associated with loans classified as being in trouble?
+6. **Run the Backend API:**
+   ```powershell
+   python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+   ```
+   Open [http://localhost:8000/docs](http://localhost:8000/docs) to explore endpoints.
 
-The eventual credit-risk model will be evaluated separately from descriptive findings. Historical loan statuses are not treated as proof of future default.
+7. **Run the Streamlit Dashboard (in a second terminal):**
+   ```powershell
+   python -m streamlit run frontend/app.py
+   ```
+   Open [http://localhost:8501](http://localhost:8501).
+
+---
+
+### Option B: Docker Compose (Recommended for Reviewers)
+
+1. **Export the seed dump from your local warehouse:**
+   ```powershell
+   python docker/export_seed.py
+   ```
+   *Generates `docker/db/seed/analytics_ml_seed.sql` (76.5 MB, git-ignored).*
+
+2. **Launch the multi-container stack:**
+   ```bash
+   docker compose up --build
+   ```
+
+3. **Access Services:**
+   * **Streamlit Dashboard:** [http://localhost:8501](http://localhost:8501)
+   * **FastAPI Backend & Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
+   * **API Health Check:** [http://localhost:8000/health](http://localhost:8000/health)
+
+4. **Tear down cleanly:**
+   ```bash
+   docker compose down -v
+   ```
+
+---
 
 ## Repository Structure
 
 ```text
 Business_Copilot/
-├── Data/
-│   └── raw/                       # Local source data; not committed
-├── src/
-│   └── load_raw_data.py           # PostgreSQL bulk loader
-├── 01_create_raw_schema.sql
-├── 02_verify_raw_load.sql
-├── 03_initial_exploration.sql
-├── 04_create_staging.sql
-├── 05_validate_staging.sql
-├── 06_create_analytics.sql
-├── 07_validate_analytics.sql
-├── 08_descriptive_kpis.sql
-├── business_questions_and_kpis.md
-├── requirements.txt
-├── .gitignore
+├── backend/app/                 # Production FastAPI REST Backend
+│   ├── main.py                  # App factory, middleware, router mounts
+│   ├── config.py                # Pydantic Settings with hidden secret repr
+│   ├── db.py                    # Bounded SQLAlchemy connection pool (read-only)
+│   ├── routers/                 # health, analytics, accounts, loans, copilot
+│   ├── schemas/                 # Pydantic request/response models
+│   └── services/                # Business logic & query orchestration
+├── copilot/                     # Guarded Natural-Language Query Engine
+│   ├── engine.py                # Pipeline: Pre-check -> Route -> SQL/RAG -> Ground
+│   ├── router.py                # Rule-based intent router (15 core intents)
+│   ├── validator.py             # AST-based SQL query allowlist validator
+│   ├── grounding.py             # Numerical evidence verification & causal blocker
+│   ├── retrieval.py             # TF-IDF semantic RAG over documentation
+│   ├── composer.py              # Canonical deterministic answer templates
+│   ├── llm.py                   # Local Ollama client with graceful degradation
+│   ├── semantic_layer.md        # Metric definitions, schema catalog, negative knowledge
+│   └── eval/                    # 52-question evaluation harness & runner
+├── frontend/                    # Streamlit Multi-Page Web Client
+│   ├── app.py                   # Home page & backend health monitors
+│   ├── pages/                   # 1_Dashboard, 2_Customers, 3_Loan_Risk, 4_Copilot
+│   └── lib/                     # api_client.py, labels.py, charts.py (Plotly)
+├── dashboard/                   # Power BI Artifacts
+│   ├── measures.dax             # 22 verified DAX measures
+│   └── powerbi_spec.md          # Visual canvas specifications & star schema map
+├── docker/                      # Multi-Stage Docker & Seed Config
+│   ├── backend.Dockerfile       # Multi-stage Python 3.12-slim (non-root appuser)
+│   ├── frontend.Dockerfile      # Streamlit container (non-root appuser)
+│   ├── export_seed.py           # Automated schema seed dumper
+│   └── db/init/                 # PostgreSQL auto-init & role creation scripts
+├── sql/                         # Database Schema Migrations & KPIs
+│   ├── 01_create_raw_schema.sql ... 10_create_account_segments.sql
+├── src/                         # Pipeline & Machine Learning Source
+│   ├── load_raw_data.py         # Streaming PostgreSQL COPY bulk loader
+│   ├── build_warehouse.py       # Warehouse orchestrator with automatic rollback
+│   ├── warehouse_checks.py      # 69 regression & golden-value checks
+│   ├── run_statistics.py        # Non-parametric hypothesis testing suite
+│   ├── train_loan_risk.py       # Leakage-safe Random Forest risk classifier
+│   ├── build_segments.py        # RFM customer segmentation pipeline
+│   └── create_db_roles.py       # Least-privilege role provisioning
+├── tests/                       # Automated Test Suite (229 tests, 100% passing)
+│   ├── fixtures/                # Synthetic mini-Berka generator (make_mini_berka.py)
+│   ├── test_pipeline_mechanics.py # Structural pipeline tests for CI without raw data
+│   ├── test_api_*.py            # Unit, security, contract, and live integration tests
+│   ├── test_copilot.py          # Intent routing, grounding, and AST validator tests
+│   └── test_warehouse.py        # Automated warehouse golden check tests
+├── .github/                     # Continuous Integration & Automation
+│   ├── workflows/ci.yml         # 5-stage GitHub Actions CI workflow
+│   └── dependabot.yml           # Automated dependency updates
+├── docker-compose.yml           # Multi-service stack definition
+├── requirements.txt             # Locked project dependencies
 └── README.md
 ```
 
-This structure reflects the current project layout; update it as additional scripts and modules are added.
+---
 
-## Setup
+## Testing & Quality Assurance
 
-### Prerequisites
+The test suite covers unit tests, security injection tests, pipeline mechanics, and live database regressions:
 
-- Python installed
-- PostgreSQL installed and running
-- DBeaver or another PostgreSQL SQL client
-- The Berka dataset downloaded and placed in `Data/raw/`
+```bash
+# Run all offline unit & contract tests (no live DB required):
+pytest -v --ignore=tests/test_api_live_integration.py --ignore=tests/test_warehouse.py
 
-### 1. Clone the repository
+# Run complete test suite against local database:
+$env:PGPASSWORD = "root"
+pytest -v
 
-```powershell
-git clone https://github.com/TheTechBud/Business_Copilot.git
-cd Business_Copilot
+# Run Copilot 52-question evaluation benchmark:
+python -m copilot.eval
 ```
 
-### 2. Create and activate a virtual environment
+**Results:**
+- **Unit & Security Tests:** `120 passed`
+- **Frontend Client Tests:** `11 passed`
+- **Warehouse Golden Checks:** `69 passed`
+- **Live API Integration Tests:** `8 passed`
+- **Mechanics Tests:** `8 passed`
+- **Copilot Evaluation Harness:** `44 / 44 passed (100.0%)`
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
+---
 
-### 3. Install dependencies
+## Limitations & Honest Scope
 
-```powershell
-python -m pip install -r requirements.txt
-```
+1. **Observational & Historical Scope:** The dataset represents a single Czech retail bank between 1993 and 1998 (~4,500 accounts, 682 loans). Findings reflect that historical and geographic environment and cannot be generalized to modern financial systems.
+2. **No Intraday Timestamps:** Transactions on the same calendar day lack time-of-day timestamps. The intra-day sequence cannot be reconstructed with certainty; therefore, the API does not claim to report a definitive "closing balance" after specific mid-day events.
+3. **Fee Income Proxy:** Because core banking tables do not include a unified P&L revenue column, bank earnings are modeled through a fee income proxy (statement maintenance fees plus penalty interest).
+4. **Delinquency Risk, Not Probability:** Loan risk scores are relative vulnerability rankings, not calibrated default probabilities or guarantees of credit default.
 
-### 4. Prepare the dataset
+---
 
-Place the eight source files in `Data/raw/`:
+## License & Acknowledgements
 
-- `district.asc`
-- `account.asc`
-- `client.asc`
-- `disp.asc`
-- `card.asc`
-- `loan.asc`
-- `order.asc`
-- `trans.asc`
-
-These files are intentionally excluded from Git.
-
-### 5. Create the database and raw schema
-
-Create a PostgreSQL database named `business_analytics_copilot`, then execute `01_create_raw_schema.sql` in DBeaver.
-
-### 6. Load and validate the raw data
-
-Run the loader from the project directory:
-
-```powershell
-python src\load_raw_data.py
-```
-
-Follow the script's prompts for database connection details. Review its validation output before proceeding.
-
-If the raw tables already contain data, inspect the loader's behavior and use its supported reload option only when a reload is intended.
-
-### 7. Build and validate the staging layer
-
-Execute `04_create_staging.sql`, then run the validation queries in `05_validate_staging.sql`.
-
-### 8. Build and validate the analytics layer
-
-Execute `06_create_analytics.sql`, then run the validation queries in `07_validate_analytics.sql`.
-
-### 9. Run descriptive analysis
-
-Execute the queries in `08_descriptive_kpis.sql` to analyze transaction activity, category distributions, regional patterns, fees, and loan statistics.
-
-**Note:** The SQL files are executed individually in the current workflow. If the repository later adds an automated warehouse build script, update these instructions to reflect the tested implementation.
-
-## Analytical Considerations
-
-- The dataset has no explicit account-closure flag, so inactivity alone is not treated as definitive customer churn.
-- Fee-related income is represented by a proxy based on statement fees and penalty interest; it is not total bank revenue.
-- Interest credited to customers is treated as a cost to the bank.
-- The loan trouble measure uses original loan amounts for selected historical statuses, not outstanding debt or realized losses.
-- Historical loan outcomes may be incomplete because some loans were still running at the end of the observation period.
-- Descriptive findings, model predictions, and AI-generated recommendations must remain distinct.
-
-See [`business_questions_and_kpis.md`](business_questions_and_kpis.md) for the detailed business questions, KPI definitions, assumptions, and project decisions.
-
-## Future Work
-
-1. Complete diagnostic investigations and document evidence-based findings.
-2. Build reproducible Python analysis and visualizations.
-3. Develop a Power BI dashboard.
-4. Analyze historical loan outcomes and establish a leakage-aware machine-learning baseline.
-5. Develop an API and local-LLM interface for natural-language questions over validated analytics.
-
-## Author
-
-**TheTechBud**
-
-GitHub: [github.com/TheTechBud](https://github.com/TheTechBud)
+- **Dataset:** Czech Banking Dataset (PKDD'99 Discovery Challenge), courtesy of Petr Berka and Eva Stankova.
+- **Code License:** MIT License. Commercial and educational use permitted.

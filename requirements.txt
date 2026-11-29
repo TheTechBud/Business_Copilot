@@ -1,3 +1,5 @@
+# Phase 2-3 need psycopg (+ pytest for tests). The ML phase adds scikit-learn, joblib and matplotlib.
+# Once everything works, pin exact versions with:  python -m pip freeze > requirements.lock.txt
 pandas
 numpy
 SQLAlchemy
@@ -7,3 +9,14 @@ joblib
 matplotlib
 seaborn
 pytest
+tabulate
+# Phase 3 — API & Frontend
+fastapi
+uvicorn[standard]
+pydantic-settings
+httpx
+streamlit
+plotly
+scipy
+pingouin
+pyyaml

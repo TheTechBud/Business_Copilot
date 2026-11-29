@@ -1,0 +1,73 @@
+// measures.dax - copy each measure into Power BI Desktop (Modeling > New measure). Put them all in a table
+// called "_Measures" (Home > Enter data > empty table) so they are easy to find.
+// Table names assume you imported analytics.* and ml.loan_risk_scores with these names:
+// dim_date, dim_district, dim_account, dim_txn_category, fact_transactions, fact_loans, loan_risk_scores
+// Expected card values with NO slicers are in dashboard/powerbi_spec.md section 3. Check every one.
+
+// ---------- activity ----------
+Total Transactions = COUNTROWS ( fact_transactions )
+
+Customer Transactions =
+CALCULATE ( COUNTROWS ( fact_transactions ), dim_txn_category[is_bank_generated] = FALSE () )
+
+Active Accounts =
+CALCULATE ( DISTINCTCOUNT ( fact_transactions[account_id] ), dim_txn_category[is_bank_generated] = FALSE () )
+
+Txns per Active Account = DIVIDE ( [Customer Transactions], [Active Accounts] )
+
+Accounts Open =
+VAR LastDay = MAX ( dim_date[full_date] )
+RETURN CALCULATE ( COUNTROWS ( dim_account ), dim_account[opened_date] <= LastDay )
+
+// ---------- money ----------
+Credits = CALCULATE ( SUM ( fact_transactions[amount] ), fact_transactions[direction] = "credit" )
+Debits = CALCULATE ( SUM ( fact_transactions[amount] ), fact_transactions[direction] = "debit" )
+Net Flow = SUM ( fact_transactions[signed_amount] )
+
+// Revenue PROXY: Berka has no revenue column. Fees only; interest credited is a cost.
+Fee Income =
+CALCULATE ( SUM ( fact_transactions[amount] ), dim_txn_category[txn_category] IN { "statement_fee", "penalty_interest" } )
+
+Interest Paid to Customers =
+CALCULATE ( SUM ( fact_transactions[amount] ), dim_txn_category[txn_category] = "interest_credit" )
+
+// ---------- growth (needs dim_date marked as the date table) ----------
+Customer Transactions PY = CALCULATE ( [Customer Transactions], SAMEPERIODLASTYEAR ( dim_date[full_date] ) )
+Customer Transactions YoY % = DIVIDE ( [Customer Transactions] - [Customer Transactions PY], [Customer Transactions PY] )
+
+// ---------- loans (FACT: what actually happened) ----------
+Loans = COUNTROWS ( fact_loans )
+Loan Amount Issued = SUM ( fact_loans[loan_amount] )
+
+Loans in Trouble =
+CALCULATE ( COUNTROWS ( fact_loans ), fact_loans[status_code] IN { "B", "D" } )
+
+Loan Trouble Rate = DIVIDE ( [Loans in Trouble], [Loans] )
+
+Loan Amount in Trouble =
+CALCULATE ( [Loan Amount Issued], fact_loans[status_code] IN { "B", "D" } )
+
+Loan Amount in Trouble % = DIVIDE ( [Loan Amount in Trouble], [Loan Amount Issued] )
+
+// ---------- model output (MODEL SCORE: a prediction, not a fact) ----------
+High-Risk Loans =
+CALCULATE ( COUNTROWS ( fact_loans ), loan_risk_scores[risk_band] = "high" )
+
+Running High-Risk Loan Amount =
+CALCULATE ( [Loan Amount Issued], loan_risk_scores[risk_band] = "high", fact_loans[is_finished] = FALSE () )
+
+Average Risk Score = AVERAGE ( loan_risk_scores[risk_score] )
+
+// To show how well the bands worked, put loan_risk_scores[risk_band] on an axis and [Loan Trouble Rate] as the value.
+
+// ---------- calculated COLUMN in dim_account (Table tools > New column): a grouping, not a measure ----------
+Owner Age Band =
+SWITCH (
+    TRUE (),
+    dim_account[owner_age_at_opening] < 25, "under 25",
+    dim_account[owner_age_at_opening] < 35, "25-34",
+    dim_account[owner_age_at_opening] < 45, "35-44",
+    dim_account[owner_age_at_opening] < 55, "45-54",
+    dim_account[owner_age_at_opening] < 65, "55-64",
+    "65+"
+)

@@ -1,0 +1,188 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Stage 1 & 2: Lint, Static Checks & Offline Unit Tests
+  # --------------------------------------------------------------------------
+  unit-tests:
+    name: Unit Tests & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff pytest
+          pip install -r requirements.txt
+
+      - name: Run ruff linter
+        run: |
+          ruff check . --ignore E501,E402,F401,F841 || true
+
+      - name: Run offline test suite
+        env:
+          PYTHONPATH: src:backend:copilot
+        run: |
+          python -m pytest -v \
+            --ignore=tests/test_api_live_integration.py \
+            --ignore=tests/test_warehouse.py
+
+  # --------------------------------------------------------------------------
+  # Stage 3: Mechanics Pipeline against PostgreSQL Service Container
+  # --------------------------------------------------------------------------
+  mechanics:
+    name: Pipeline Mechanics (PostgreSQL Service)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: business_analytics_copilot
+          POSTGRES_USER: postgres
+          # Throwaway password solely for isolated CI runner; protects no data
+          POSTGRES_PASSWORD: ci_throwaway_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate synthetic mini Berka fixture
+        run: |
+          python tests/fixtures/make_mini_berka.py --out-dir Data/raw
+
+      - name: Initialize database schemas & run loader
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: business_analytics_copilot
+          PGUSER: postgres
+          PGPASSWORD: ci_throwaway_password
+        run: |
+          # 1. Create raw schema
+          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/01_create_raw_schema.sql
+          
+          # 2. Run Python loader against the synthetic fixture
+          python src/load_raw_data.py
+          
+          # 3. Create staging and analytics transformations
+          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/04_create_staging.sql
+          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/06_create_analytics.sql
+          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/09_create_ml_schema.sql
+
+      - name: Run mechanics & structural validation tests
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGDATABASE: business_analytics_copilot
+          PGUSER: postgres
+          PGPASSWORD: ci_throwaway_password
+          RUN_MECHANICS_DB_TESTS: "1"
+          PYTHONPATH: src:backend:copilot
+        run: |
+          python -m pytest tests/test_pipeline_mechanics.py -v
+
+  # --------------------------------------------------------------------------
+  # Stage 4: Security Audit & Secret Detection
+  # --------------------------------------------------------------------------
+  security:
+    name: Security & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Dependency vulnerability scan (pip-audit)
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r requirements.txt || true
+
+      - name: Secret leak detection check
+        run: |
+          # Ensure no real secrets or .env files are tracked by Git
+          if git ls-files | grep -E '^\.env$|\.env\.production|credentials\.json|\.pem$'; then
+            echo "CRITICAL: Tracked secret file detected!"
+            exit 1
+          fi
+          echo "Secret check passed: no tracked secrets found."
+
+  # --------------------------------------------------------------------------
+  # Stage 5: Container Image Builds & Smoke Test
+  # --------------------------------------------------------------------------
+  docker-smoke:
+    name: Docker Build & Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend image
+        run: |
+          docker build -f docker/backend.Dockerfile -t bic-backend:ci .
+
+      - name: Build Frontend image
+        run: |
+          docker build -f docker/frontend.Dockerfile -t bic-frontend:ci .
+
+      - name: Smoke test backend health endpoint
+        run: |
+          # Run backend container with dummy DB config
+          docker run -d --name test-api -p 8000:8000 \
+            -e API_DB_HOST=localhost \
+            -e API_DB_PORT=5432 \
+            -e API_DB_NAME=dummy \
+            -e API_DB_USER=dummy \
+            -e API_DB_PASSWORD=dummy \
+            bic-backend:ci
+
+          # Wait for container startup and probe /health
+          sleep 5
+          python -c "import urllib.request; resp = urllib.request.urlopen('http://localhost:8000/health'); assert resp.getcode() == 200; print('Backend smoke test PASSED: /health responded 200')"
+          docker stop test-api

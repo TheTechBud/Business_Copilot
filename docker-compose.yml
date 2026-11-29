@@ -1,0 +1,111 @@
+# ============================================================================
+# docker-compose.yml — Business Intelligence Copilot Multi-Container Stack
+# ============================================================================
+# Services:
+#   1. db       - PostgreSQL 16 (analytics & ml schemas, reader roles, seed data)
+#   2. api      - FastAPI backend + Copilot engine (runs as non-root, port 8000)
+#   3. frontend - Streamlit analytics dashboard (runs as non-root, port 8501)
+#
+# Usage:
+#   cp .env.example .env     # configure credentials
+#   docker compose up --build
+# ============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: bic-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-business_analytics_copilot}
+      POSTGRES_USER: ${PGUSER:-postgres}
+      POSTGRES_PASSWORD: ${PGPASSWORD}
+      API_DB_USER: ${API_DB_USER:-api_reader}
+      API_DB_PASSWORD: ${API_DB_PASSWORD}
+      COPILOT_DB_USER: ${COPILOT_DB_USER:-copilot_reader}
+      COPILOT_DB_PASSWORD: ${COPILOT_DB_PASSWORD}
+      BI_DB_USER: ${BI_DB_USER:-bi_reader}
+      BI_DB_PASSWORD: ${BI_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+      - ./docker/db/seed:/seed:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-postgres} -d ${PGDATABASE:-business_analytics_copilot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - bic_network
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    container_name: bic-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      API_DB_HOST: db
+      API_DB_PORT: 5432
+      API_DB_NAME: ${PGDATABASE:-business_analytics_copilot}
+      API_DB_USER: ${API_DB_USER:-api_reader}
+      API_DB_PASSWORD: ${API_DB_PASSWORD}
+      COPILOT_DB_HOST: db
+      COPILOT_DB_PORT: 5432
+      COPILOT_DB_NAME: ${PGDATABASE:-business_analytics_copilot}
+      COPILOT_DB_USER: ${COPILOT_DB_USER:-copilot_reader}
+      COPILOT_DB_PASSWORD: ${COPILOT_DB_PASSWORD}
+      APP_ENV: ${APP_ENV:-production}
+      ALLOWED_ORIGINS: "http://127.0.0.1:8501,http://localhost:8501"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-mistral}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - bic_network
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    container_name: bic-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/healthz')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - bic_network
+
+volumes:
+  postgres_data:
+    name: bic_postgres_data
+
+networks:
+  bic_network:
+    name: bic_network
+    driver: bridge

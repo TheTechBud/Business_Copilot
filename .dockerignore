@@ -1,0 +1,50 @@
+# Git & metadata
+.git/
+.gitignore
+.github/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp
+*.code-workspace
+
+# Secrets & Environment files
+.env
+.env.*
+!*.example
+
+# Private documentation & plans
+Dont_upload/
+dont_upload/
+
+# Large raw dataset (unverified license)
+Data/
+data/
+
+# Machine learning model binaries (backend loads metrics.json; offline weights not required in container)
+models/
+
+# Seed dumps
+docker/db/seed/
+*.dump
+*.sql.gz
+
+# PowerBI dashboards and screenshots
+dashboard/
+
+# Test suites & fixtures (not needed in production runtime containers)
+tests/
+
+# Scratch & temporary logs
+scratch/
+logs/
+*.log
