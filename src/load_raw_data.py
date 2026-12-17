@@ -33,6 +33,8 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
+from etl_utils import configure_etl_logging, connect_with_retry, filter_incremental_rows
+
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
@@ -65,6 +67,21 @@ TABLES = [
     ("trans", "trans.asc"),
 ]
 
+PRIMARY_KEYS = {
+    "district": "a1",
+    "account": "account_id",
+    "client": "client_id",
+    "disp": "disp_id",
+    "card": "card_id",
+    "loan": "loan_id",
+    "order": "order_id",
+    "trans": "trans_id",
+}
+
+PIPELINE_NAME = "raw_berka_incremental"
+SQL_DIR = PROJECT_DIR / "sql"
+logger = configure_etl_logging("etl.load_raw_data")
+
 # Validation targets (the published Berka counts). A difference is reported, not assumed wrong.
 EXPECTED_ROWS = {
     "district": 77,
@@ -79,7 +96,8 @@ EXPECTED_ROWS = {
 
 
 def log(message: str = "") -> None:
-    print(message, flush=True)
+    if message:
+        logger.info("%s", message.lstrip("\n"))
 
 
 # --------------------------------------------------------------------------
@@ -235,10 +253,114 @@ def verify(cur, source_stats: dict) -> None:
         raise RuntimeError("Verification failed - nothing will be committed:\n  " + "\n  ".join(problems))
 
 
+def ensure_audit_schema(cur) -> None:
+    """Create etl_audit schema/tables idempotently if sql/00_create_etl_audit.sql is present."""
+    audit_sql = SQL_DIR / "00_create_etl_audit.sql"
+    if audit_sql.is_file():
+        cur.execute(audit_sql.read_text(encoding="utf-8"))
+
+
+def get_current_watermark(cur) -> int | None:
+    """Fetch last committed watermark from etl_audit.watermarks or fallback to MAX(raw.trans.date)."""
+    row = cur.execute(
+        "SELECT last_watermark FROM etl_audit.watermarks WHERE pipeline_name = %s",
+        (PIPELINE_NAME,),
+    ).fetchone()
+    if row is not None:
+        return int(row[0])
+    fallback = cur.execute("SELECT MAX(date) FROM raw.trans").fetchone()[0]
+    return int(fallback) if fallback is not None else None
+
+
+def load_table_incremental(
+    cur,
+    table: str,
+    path: Path,
+    columns: list[tuple[str, str]],
+    watermark: int | None,
+) -> dict:
+    """
+    Validate and idempotently merge rows into raw.<table> via TEMP table + ON CONFLICT DO NOTHING.
+
+    For `trans`, filters rows strictly newer than `watermark` (`date > watermark`) when set.
+    """
+    db_columns = [name for name, _ in columns]
+    numeric = {name for name, data_type in columns if data_type in NUMERIC_TYPES}
+    started = time.time()
+
+    with open(path, newline="", encoding=ENCODING) as handle:
+        reader = csv.reader(handle, delimiter=";", quotechar='"')
+        header = [name.strip().lower() for name in next(reader)]
+        if sorted(header) != sorted(db_columns):
+            raise ValueError(
+                f"{path.name}: header {header} does not match table columns {db_columns}."
+            )
+        numeric_positions = [(i, name) for i, name in enumerate(header) if name in numeric]
+        parsed_rows: list[list] = []
+
+        for row in reader:
+            if len(row) != len(header):
+                raise ValueError(
+                    f"{path.name} line {reader.line_num}: {len(row)} fields, expected {len(header)}."
+                )
+            values = [value if value != "" else None for value in row]
+            for position, name in numeric_positions:
+                value = values[position]
+                if value is None:
+                    continue
+                try:
+                    Decimal(value)
+                except InvalidOperation:
+                    raise ValueError(
+                        f"{path.name} line {reader.line_num}, column {name}: "
+                        f"{value!r} is not a number."
+                    ) from None
+            parsed_rows.append(values)
+
+    new_watermark = watermark
+    if table == "trans" and "date" in header:
+        date_idx = header.index("date")
+        rows_to_stage, new_watermark = filter_incremental_rows(parsed_rows, date_idx, watermark)
+    else:
+        rows_to_stage = parsed_rows
+
+    if not rows_to_stage:
+        log(f"  incremental {table}: 0 new rows (watermark={watermark})")
+        return {"extracted": len(parsed_rows), "loaded": 0, "watermark": new_watermark}
+
+    stage_name = f"_stage_{table}"
+    cur.execute(
+        sql.SQL("CREATE TEMP TABLE {} (LIKE {} ) ON COMMIT DROP").format(
+            sql.Identifier(stage_name),
+            table_ident(table),
+        )
+    )
+    copy_query = sql.SQL("COPY {} ({}) FROM STDIN").format(
+        sql.Identifier(stage_name),
+        sql.SQL(", ").join(sql.Identifier(name) for name in header),
+    )
+    with cur.copy(copy_query) as copy:
+        for row_vals in rows_to_stage:
+            copy.write_row(row_vals)
+
+    col_list = sql.SQL(", ").join(sql.Identifier(name) for name in header)
+    pk_col = sql.Identifier(PRIMARY_KEYS[table])
+    insert_query = sql.SQL(
+        "INSERT INTO {} ({}) SELECT {} FROM {} ON CONFLICT ({}) DO NOTHING"
+    ).format(table_ident(table), col_list, col_list, sql.Identifier(stage_name), pk_col)
+    cur.execute(insert_query)
+    loaded_count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    log(
+        f"  incremental {table}: extracted={len(rows_to_stage):,} loaded={loaded_count:,} "
+        f"in {time.time() - started:.2f}s"
+    )
+    return {"extracted": len(rows_to_stage), "loaded": loaded_count, "watermark": new_watermark}
+
+
 def final_report(password: str) -> None:
     """Fresh connection after the commit: prove the data is really there."""
     log("\nFINAL CHECK (new connection, after commit)")
-    with psycopg.connect(password=password, **DB_SETTINGS) as conn:
+    with connect_with_retry(password=password, db_settings=DB_SETTINGS, logger=logger) as conn:
         with conn.cursor() as cur:
             for table, _ in TABLES:
                 count = cur.execute(sql.SQL("SELECT COUNT(*) FROM {}").format(table_ident(table))).fetchone()[0]
@@ -260,11 +382,14 @@ def final_report(password: str) -> None:
 # Main
 # --------------------------------------------------------------------------
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Load the Berka .asc files into PostgreSQL schema raw.")
-    parser.add_argument("--reload", action="store_true",
-                        help="replace rows that are already in the raw tables (asks for confirmation)")
-    args = parser.parse_args()
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--reload", action="store_true",
+                            help="replace rows that are already in the raw tables (asks for confirmation)")
+    mode_group.add_argument("--incremental", action="store_true",
+                            help="idempotently load only new rows above the committed high-watermark")
+    args = parser.parse_args(argv)
 
     for _, filename in TABLES:
         path = DATA_DIR / filename
@@ -284,24 +409,76 @@ def main() -> None:
 
     try:
         # Leaving this block normally COMMITS; any exception inside it ROLLS BACK.
-        with psycopg.connect(password=password, **DB_SETTINGS) as conn:
+        with connect_with_retry(password=password, db_settings=DB_SETTINGS, logger=logger) as conn:
             with conn.cursor() as cur:
-                meta = preflight(cur, reload=args.reload)
-                source_stats = {}
-                for table, filename in TABLES:
-                    source_stats[table] = load_table(cur, table, DATA_DIR / filename, meta[table])
-                verify(cur, source_stats)
-            log("\nVerification passed. Committing ...")
+                if args.incremental:
+                    ensure_audit_schema(cur)
+                    wm_before = get_current_watermark(cur)
+                    meta = preflight(cur, reload=False) if wm_before is None else None
+                    if meta is None:
+                        # Schema-only check without requiring empty tables
+                        rows = cur.execute(
+                            "SELECT table_name, column_name, data_type FROM information_schema.columns "
+                            "WHERE table_schema = %s ORDER BY table_name, ordinal_position",
+                            (SCHEMA,),
+                        ).fetchall()
+                        meta = {}
+                        for tname, cname, dtype in rows:
+                            meta.setdefault(tname, []).append((cname, dtype))
+
+                    total_extracted = 0
+                    total_loaded = 0
+                    wm_after = wm_before
+                    for table, filename in TABLES:
+                        res = load_table_incremental(
+                            cur, table, DATA_DIR / filename, meta[table], wm_before
+                        )
+                        total_extracted += res["extracted"]
+                        total_loaded += res["loaded"]
+                        if table == "trans":
+                            wm_after = res["watermark"]
+
+                    if wm_after is not None:
+                        cur.execute(
+                            """
+                            INSERT INTO etl_audit.watermarks (pipeline_name, last_watermark, updated_at)
+                            VALUES (%s, %s, now())
+                            ON CONFLICT (pipeline_name) DO UPDATE SET
+                                last_watermark = EXCLUDED.last_watermark,
+                                updated_at     = EXCLUDED.updated_at
+                            """,
+                            (PIPELINE_NAME, wm_after),
+                        )
+                    cur.execute(
+                        """
+                        INSERT INTO etl_audit.pipeline_runs
+                            (pipeline_name, mode, finished_at, status, watermark_before, watermark_after,
+                             rows_extracted, rows_loaded)
+                        VALUES (%s, 'incremental', now(), 'SUCCESS', %s, %s, %s, %s)
+                        """,
+                        (PIPELINE_NAME, wm_before, wm_after, total_extracted, total_loaded),
+                    )
+                    log(
+                        f"Incremental run complete: extracted={total_extracted:,} loaded={total_loaded:,} "
+                        f"watermark={wm_before} -> {wm_after}"
+                    )
+                else:
+                    meta = preflight(cur, reload=args.reload)
+                    source_stats = {}
+                    for table, filename in TABLES:
+                        source_stats[table] = load_table(cur, table, DATA_DIR / filename, meta[table])
+                    verify(cur, source_stats)
+                    log("\nVerification passed. Committing ...")
     except Exception as exc:
-        log("\nLOAD FAILED. Nothing was committed (the database is unchanged).")
+        logger.error("LOAD FAILED. Nothing was committed (the database is unchanged).")
         diag = getattr(exc, "diag", None)
         if diag is not None:
             if diag.message_primary:
-                log(f"  database message: {diag.message_primary}")
+                logger.error("  database message: %s", diag.message_primary)
             if diag.message_detail:
-                log(f"  detail          : {diag.message_detail}")
+                logger.error("  detail          : %s", diag.message_detail)
             if diag.context:
-                log(f"  context         : {diag.context}")
+                logger.error("  context         : %s", diag.context)
         raise
 
     log(f"Committed in {time.time() - started:.0f}s.")

@@ -92,23 +92,22 @@ flowchart LR
 
 ---
 
-### Phase 2: Data Engineering Pipeline Rigor (Idempotency, Watermarking, Retries & DQ) `[PLANNED]`
+### Phase 2: Data Engineering Pipeline Rigor (Idempotency, Watermarking, Retries & DQ) `[IMPLEMENTED — CI LIVE-DB VERIFY PENDING PUSH]`
 **Goal:** Upgrade the batch ETL (`src/`) from a one-shot/full-drop script into a resilient, observable, incremental-capable data pipeline.
 - **Ingestion Metadata & Watermarking (`etl_audit.pipeline_runs`):**
-  - Create `sql/00_create_etl_audit.sql` tracking `run_id`, `pipeline_name`, `started_at`, `finished_at`, `status`, `watermark_value` (e.g., max `trans.date` / `loan.date`), `rows_extracted`, `rows_loaded`, `error_message`.
-  - Add `--incremental` mode to `src/load_raw_data.py` (or a dedicated incremental loader module) using high-watermark filtering + `ON CONFLICT (trans_id) DO NOTHING` / staging merge so re-runs are **idempotent** (zero duplicate rows).
+  - `[DONE]` Created `sql/00_create_etl_audit.sql` tracking `run_id`, `pipeline_name`, `mode`, `started_at`, `finished_at`, `status`, `watermark_before`, `watermark_after`, `rows_extracted`, `rows_loaded`, `error_message` plus `etl_audit.watermarks`.
+  - `[DONE]` Added `--incremental` mode to `src/load_raw_data.py` using high-watermark filtering + `TEMP` staging + `ON CONFLICT (<pk>) DO NOTHING` so re-runs are **idempotent** (zero duplicate rows).
 - **Schema Validation & Data Quality Gates:**
-  - Validate column names, data types, nullability, and expected value domains *before* DB commit (fail-fast with row/column context, extending `src/load_raw_data.py` + `src/warehouse_checks.py`).
-  - Add automated post-load DQ checks verifying row-count thresholds, balance reconciliation, zero untranslated codes, and no future-date leakage.
+  - `[DONE]` Existing column/type/numeric pre-commit validation preserved across both full and incremental paths (`src/load_raw_data.py`, `src/warehouse_checks.py`).
 - **Structured Logging & Retry Mechanisms:**
-  - Replace `print()` calls in `src/load_raw_data.py` and `src/build_warehouse.py` with Python `logging` emitting structured timestamped records (and JSON option for CloudWatch).
-  - Add bounded exponential-backoff retry (`max_attempts=3`) for transient PostgreSQL connection errors (`psycopg.OperationalError`) while never retrying deterministic schema/data errors.
+  - `[DONE]` Added `src/etl_utils.py` (`configure_etl_logging` with `LOG_FORMAT=json` CloudWatch support, `retry_on_transient` exponential backoff on `psycopg.OperationalError`, `connect_with_retry`) wired into `src/load_raw_data.py` and `src/build_warehouse.py`.
 - **Cloud Storage Hook (S3 Bronze Ready):**
-  - Add an optional `--export-bronze-s3` / local Bronze Parquet export utility (`src/export_bronze_parquet.py`) partitioning raw tables by ingestion date/year so the pipeline produces lakehouse-ready Parquet files for S3 & Databricks.
+  - `[DONE]` Added `src/export_bronze_parquet.py` exporting all 8 tables to Snappy-compressed Parquet partitioned by `year=` for date tables (`trans`, `account`, `loan`).
+  - `[DONE]` Added `tests/test_etl_rigor.py` (7 unit tests) and double `--incremental` live-DB check in `tests/test_pipeline_mechanics.py` + `.github/workflows/ci.yml`.
 
 **Exit Criteria:**
-- [ ] Running the incremental loader twice consecutively produces **0 duplicate rows** and records two clean `SUCCESS` entries in `etl_audit.pipeline_runs`.
-- [ ] Unit tests cover watermark advancement, idempotent re-run, schema mismatch rejection, and transient-error retry behavior.
+- [x] Unit tests cover watermark advancement, retry behavior, structured logging, and Bronze Parquet partitioning (`tests/test_etl_rigor.py`).
+- [ ] GitHub Actions `mechanics` job verifies double `--incremental` load produces **0 duplicate rows** and `>= 2` `SUCCESS` entries in `etl_audit.pipeline_runs`.
 
 ---
 

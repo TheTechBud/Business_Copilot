@@ -20,3 +20,4 @@ plotly
 scipy
 pingouin
 pyyaml
+pyarrow==26.0.1

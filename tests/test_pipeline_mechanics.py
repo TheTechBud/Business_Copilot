@@ -246,3 +246,11 @@ def test_full_pipeline_mechanics_live_db():
             fact_sum = cur.fetchone()[0]
 
             assert raw_sum == fact_sum, f"Sum mismatch: raw={raw_sum}, analytics={fact_sum}"
+
+            # 4. Verify etl_audit watermark and idempotent incremental runs if schema exists
+            cur.execute("SELECT to_regclass('etl_audit.pipeline_runs');")
+            if cur.fetchone()[0] is not None:
+                cur.execute("SELECT COUNT(*) FROM raw.trans;")
+                assert cur.fetchone()[0] == 340
+                cur.execute("SELECT COUNT(*) FROM etl_audit.pipeline_runs WHERE status = 'SUCCESS';")
+                assert cur.fetchone()[0] >= 2

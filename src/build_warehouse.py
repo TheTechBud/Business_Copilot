@@ -24,7 +24,10 @@ import time
 import psycopg
 
 from db_config import DB_SETTINGS, SQL_DIR, get_password
+from etl_utils import configure_etl_logging, connect_with_retry
 from warehouse_checks import CHECKS
+
+logger = configure_etl_logging("etl.build_warehouse")
 
 SQL_STEPS = [
     ("staging layer", "04_create_staging.sql"),
@@ -39,7 +42,8 @@ EXPECTED_OBJECTS = {
 
 
 def log(message: str = "") -> None:
-    print(message, flush=True)
+    if message:
+        logger.info("%s", message.lstrip("\n"))
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -107,7 +111,7 @@ def main(argv=None) -> int:
     password = get_password()
     started = time.time()
     try:
-        with psycopg.connect(password=password, **DB_SETTINGS) as conn:
+        with connect_with_retry(password=password, db_settings=DB_SETTINGS, logger=logger) as conn:
             if not args.rebuild:
                 conn.read_only = True          # must be set before the first statement
             with conn.cursor() as cur:
