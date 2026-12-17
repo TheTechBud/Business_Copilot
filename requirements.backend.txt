@@ -1,14 +1,13 @@
-# Backend API — FastAPI + Copilot dependencies
+# Backend API — FastAPI + Copilot pinned runtime dependencies
 # Keep separate from the monolithic requirements.txt for Docker layer caching.
-fastapi
-uvicorn[standard]
-pydantic-settings
-SQLAlchemy
-psycopg[binary]
-httpx
-scikit-learn
-joblib
-numpy
-pandas
-pyyaml
-tabulate
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+pydantic-settings==2.16.3
+SQLAlchemy==2.1.4
+psycopg[binary]==3.3.6
+httpx==0.28.1
+scikit-learn==1.9.1
+joblib==1.6.0
+numpy==2.5.4
+pandas==3.0.6
+PyYAML==6.0.4

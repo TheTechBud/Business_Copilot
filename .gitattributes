@@ -1,0 +1,8 @@
+# Enforce LF line endings for shell scripts, SQL migrations, and Python files
+# so Linux containers and EC2 user-data scripts never fail with CRLF errors on Windows clones.
+* text=auto
+*.sh text eol=lf
+*.sql text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

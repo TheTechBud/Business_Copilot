@@ -72,18 +72,18 @@ flowchart LR
 
 ---
 
-### Phase 1: Linux, Container Hardening & Dependency Pinning `[PARTIAL — BASELINE EXISTS]`
+### Phase 1: Linux, Container Hardening & Dependency Pinning `[PARTIAL — HARDENED ON REPO, UBUNTU/DOCKER VERIFY PENDING]`
 **Already in repo `[BASELINE DONE]`:**
 - `docker/backend.Dockerfile`: multi-stage `python:3.12-slim` build, non-root `appuser`, `HEALTHCHECK` on `:8000/health`.
-- `docker/frontend.Dockerfile`: `python:3.12-slim`, non-root `appuser`, `HEALTHCHECK` on `:8501/healthz`.
+- `docker/frontend.Dockerfile`: multi-stage `python:3.12-slim` build, non-root `appuser`, `HEALTHCHECK` on `:8501/healthz`.
 - `docker-compose.yml`: `db` (`postgres:16-alpine`), `api`, `frontend`, named volume `postgres_data`, healthcheck-gated `depends_on`, `restart: unless-stopped`.
 - `backend/app/routers/health.py`: `/health` (liveness) and `/health/ready` (DB pool + Ollama readiness, returns `503` if DB is unreachable).
+- `.gitattributes`: enforces `LF` line endings for `.sh`, `.sql`, `.py`, and `.yml` files.
+- `requirements.backend.txt`, `requirements.frontend.txt`, and `requirements.lock.txt`: pinned to verified package versions.
+- `docs/linux-ops.md`: operational Linux diagnostic command reference (`systemctl`, `journalctl`, `ss`, `curl`, `ps`, `top`, `df`, `chmod`/`chown`, `ssh`, `scp`).
 
 **Remaining Tasks `[PLANNED]`:**
-- Pin exact versions across `requirements.backend.txt`, `requirements.frontend.txt`, and `requirements.txt` (or refresh `requirements.lock.txt` to cover backend + frontend + ML cleanly).
-- Optionally convert `docker/frontend.Dockerfile` to multi-stage build for smaller image footprint.
-- Test clean-clone `docker compose up --build` in an **Ubuntu (WSL2 or VM)** Linux shell using only `.env` copied from `.env.example`.
-- Write `docs/linux-ops.md` documenting the exact Linux diagnostic commands used (`systemctl`, `journalctl`, `ss -tulpn`, `curl -i`, `ps aux`, `top`/`htop`, `df -h`, `chmod`/`chown`, `ssh`, `scp`).
+- Test clean-clone `docker compose up --build` in an **Ubuntu (WSL2 or VM)** Linux shell using only `.env` copied from `.env.example` (blocked on current Windows host because `docker` and `wsl` are not installed; GitHub Actions `docker-smoke` verifies both Docker builds on `ubuntu-latest`).
 
 **Exit Criteria:**
 - [ ] `docker compose up --build -d` reaches `(healthy)` on `db`, `api`, and `frontend` from a clean clone on Ubuntu/WSL2.

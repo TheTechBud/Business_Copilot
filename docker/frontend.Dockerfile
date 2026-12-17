@@ -1,21 +1,30 @@
 # ============================================================================
-# docker/frontend.Dockerfile — Streamlit dashboard
+# docker/frontend.Dockerfile — Multi-stage build for Streamlit dashboard
 # ============================================================================
 # Build:  docker build -f docker/frontend.Dockerfile -t bic-frontend .
-# Run:    docker run -e API_BASE_URL=http://backend:8000 -p 8501:8501 bic-frontend
+# Run:    docker run -e API_BASE_URL=http://api:8000 -p 8501:8501 bic-frontend
 # ============================================================================
 
-FROM python:3.12-slim
+# ---- Stage 1: Build dependencies ----
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+
+COPY requirements.frontend.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.frontend.txt
+
+
+# ---- Stage 2: Runtime ----
+FROM python:3.12-slim AS runtime
 
 # Prevent .pyc files and enable immediate log flushing
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-WORKDIR /app
+# Copy installed Python packages from builder
+COPY --from=builder /install /usr/local
 
-# Install dependencies first for layer caching
-COPY requirements.frontend.txt .
-RUN pip install --no-cache-dir -r requirements.frontend.txt
+WORKDIR /app
 
 # Copy the frontend source code
 COPY frontend/ ./frontend/
@@ -27,7 +36,7 @@ RUN groupadd --gid 1000 appuser \
 USER appuser
 
 # Default backend URL — overridden by docker-compose
-ENV API_BASE_URL=http://backend:8000
+ENV API_BASE_URL=http://api:8000
 
 EXPOSE 8501
 
