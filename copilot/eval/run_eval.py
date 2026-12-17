@@ -229,7 +229,7 @@ def main():
     tot = t_tot + d_tot + w_tot + a_tot
     pass_cnt = t_pass + d_pass + w_pass + a_pass
     print(f"OVERALL EVALUATION:     {pass_cnt} / {tot} ({pass_cnt/tot*100:.1f}%)")
-    print(f"Report written to reports/copilot_eval.md")
+    print("Report written to reports/copilot_eval.md")
     print("=" * 60)
 
 

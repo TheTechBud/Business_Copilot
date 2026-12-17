@@ -95,7 +95,7 @@ with st.expander("📋 Model Card"):
         pr_auc_mean = cv_rf.get('pr_auc_mean', 0.658)
         gini = round(2 * auroc_mean - 1, 3)
         st.markdown(f"**AUROC (5-fold CV):** {auroc_mean:.3f}  |  **PR-AUC:** {pr_auc_mean:.3f}  |  **Gini:** {gini}")
-        st.markdown(f"**Training data:** 682 loans (1993–1998, pre-loan cut-off)")
+        st.markdown("**Training data:** 682 loans (1993–1998, pre-loan cut-off)")
         st.info(mi.get("note", "Scores are risk ranks, NOT true probabilities."), icon="⚠️")
     except RuntimeError as exc:
         labels.error_box(str(exc))

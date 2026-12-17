@@ -220,7 +220,9 @@ def _plots(out_dir, features, region_rates, dur_rates, corr, base_rate):
         data = [features.loc[features["is_trouble"] == 0, column].dropna(), features.loc[features["is_trouble"] == 1, column].dropna()]
         ax.boxplot(data, tick_labels=["no trouble", "trouble"], showfliers=True)
         ax.set(title=title)
-    fig.tight_layout(); fig.savefig(out_dir / "boxplots_by_outcome.png", dpi=130); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out_dir / "boxplots_by_outcome.png", dpi=130)
+    plt.close(fig)
 
     ordered = region_rates.sort_values("rate")
     fig, ax = plt.subplots(figsize=(8, 4.2))
@@ -230,13 +232,20 @@ def _plots(out_dir, features, region_rates, dur_rates, corr, base_rate):
     ax.axvline(base_rate["rate"] * 100, ls="--", color="grey", label=f"overall {base_rate['rate']:.1%}")
     ax.set(yticks=range(len(ordered)), yticklabels=[f"{r} (n={int(n)})" for r, n in zip(ordered.index, ordered["loans"])],
            xlabel="% of loans in trouble (95% Wilson interval)", title="Trouble rate by region: the intervals overlap widely")
-    ax.legend(); fig.tight_layout(); fig.savefig(out_dir / "trouble_rate_by_region.png", dpi=130); plt.close(fig)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_dir / "trouble_rate_by_region.png", dpi=130)
+    plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(8, 6.4))
     image = ax.imshow(corr.to_numpy(), vmin=-1, vmax=1, cmap="RdBu_r")
     ax.set(xticks=range(len(corr)), yticks=range(len(corr)), title="Spearman correlations (right column = trouble)")
-    ax.set_xticklabels(corr.columns, rotation=75, ha="right", fontsize=8); ax.set_yticklabels(corr.index, fontsize=8)
-    fig.colorbar(image, ax=ax, shrink=0.8); fig.tight_layout(); fig.savefig(out_dir / "correlations.png", dpi=130); plt.close(fig)
+    ax.set_xticklabels(corr.columns, rotation=75, ha="right", fontsize=8)
+    ax.set_yticklabels(corr.index, fontsize=8)
+    fig.colorbar(image, ax=ax, shrink=0.8)
+    fig.tight_layout()
+    fig.savefig(out_dir / "correlations.png", dpi=130)
+    plt.close(fig)
 
 
 def _report(out_dir, results, base_rate, region_rates, dur_rates, outliers):

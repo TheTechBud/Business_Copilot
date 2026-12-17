@@ -223,13 +223,17 @@ def _plots(out_dir, y, score, selected, results, importance, deciles):
     axes[1].axhline(y.mean(), ls="--", color="grey", label=f"base rate {y.mean():.0%}")
     axes[1].set(title="Precision-recall curve", xlabel="Recall", ylabel="Precision", ylim=(0, 1.02))
     axes[1].legend(loc="center right")
-    fig.tight_layout(); fig.savefig(out_dir / "roc_pr.png", dpi=130); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out_dir / "roc_pr.png", dpi=130)
+    plt.close(fig)
 
     top = importance.head(12).iloc[::-1]
     fig, ax = plt.subplots(figsize=(7.5, 4.8))
     ax.barh(top.index, top["importance_auc_drop"], xerr=top["std"], color="#2f6f9f")
     ax.set(title="Permutation importance (drop in AUC when shuffled)", xlabel="AUC drop")
-    fig.tight_layout(); fig.savefig(out_dir / "feature_importance.png", dpi=130); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out_dir / "feature_importance.png", dpi=130)
+    plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(7.5, 4))
     ax.bar(deciles["decile"], deciles["observed_rate"] * 100, color="#c0504d")
@@ -237,7 +241,9 @@ def _plots(out_dir, y, score, selected, results, importance, deciles):
     ax.set(title="Observed trouble rate by risk decile (1 = riskiest)", xlabel="Risk decile", ylabel="% of loans in trouble",
            xticks=range(1, 11))
     ax.legend()
-    fig.tight_layout(); fig.savefig(out_dir / "risk_deciles.png", dpi=130); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out_dir / "risk_deciles.png", dpi=130)
+    plt.close(fig)
 
 
 def main(argv=None) -> None:

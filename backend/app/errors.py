@@ -92,7 +92,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     req_id = request_id_ctx.get() or request.headers.get("X-Request-ID", "unknown")
     formatted_details = []
     for err in exc.errors():
-        loc = " -> ".join(str(l) for l in err.get("loc", []))
+        loc = " -> ".join(str(part) for part in err.get("loc", []))
         formatted_details.append({
             "field": loc,
             "issue": err.get("msg", "Invalid value"),
