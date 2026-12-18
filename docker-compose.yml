@@ -17,7 +17,7 @@ services:
     container_name: bic-postgres
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${PGDATABASE:-business_analytics_copilot}
       POSTGRES_USER: ${PGUSER:-postgres}
@@ -33,11 +33,11 @@ services:
       - ./docker/db/init:/docker-entrypoint-initdb.d:ro
       - ./docker/db/seed:/seed:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-postgres} -d ${PGDATABASE:-business_analytics_copilot}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${PGUSER:-postgres} -d ${PGDATABASE:-business_analytics_copilot}"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 12
+      start_period: 15s
     networks:
       - bic_network
 

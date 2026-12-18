@@ -4,9 +4,9 @@ Loads environment variables using Pydantic Settings.
 Never prints or logs database passwords in repr() or string conversions.
 """
 
-from typing import List, Union
+from typing import Annotated, List, Union
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # App environment & security
     app_env: str = Field(default="development", alias="APP_ENV")
-    allowed_origins: List[str] = Field(default_factory=lambda: ["*"], alias="ALLOWED_ORIGINS")
+    allowed_origins: Annotated[List[str], NoDecode] = Field(default_factory=lambda: ["*"], alias="ALLOWED_ORIGINS")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     # LLM & Copilot settings

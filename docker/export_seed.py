@@ -96,6 +96,15 @@ def export_seed() -> None:
         print(f"Error executing pg_dump:\n{result.stderr}", file=sys.stderr)
         sys.exit(result.returncode)
 
+    # Strip PostgreSQL 17/18-only directives so the seed file restores cleanly on postgres:16-alpine
+    tmp_file = out_file.with_suffix(".sql.tmp")
+    with open(out_file, "r", encoding="utf-8") as src, open(tmp_file, "w", encoding="utf-8", newline="\n") as dst:
+        for line in src:
+            if line.startswith(("SET transaction_timeout", "\\restrict ", "\\unrestrict ")):
+                continue
+            dst.write(line)
+    tmp_file.replace(out_file)
+
     size_mb = out_file.stat().st_size / (1024 * 1024)
     print(f"Seed export successful: {out_file} ({size_mb:.2f} MB)")
     print("This file will be automatically restored by docker-compose when the database container starts.")

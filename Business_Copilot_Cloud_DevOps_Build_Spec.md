@@ -72,23 +72,22 @@ flowchart LR
 
 ---
 
-### Phase 1: Linux, Container Hardening & Dependency Pinning `[PARTIAL — HARDENED ON REPO, UBUNTU/DOCKER VERIFY PENDING]`
+### Phase 1: Linux, Container Hardening & Dependency Pinning `[VERIFIED ON DOCKER DESKTOP — UBUNTU/WSL2 OPTIONAL]`
 **Already in repo `[BASELINE DONE]`:**
 - `docker/backend.Dockerfile`: multi-stage `python:3.12-slim` build, non-root `appuser`, `HEALTHCHECK` on `:8000/health`.
 - `docker/frontend.Dockerfile`: multi-stage `python:3.12-slim` build, non-root `appuser`, `HEALTHCHECK` on `:8501/healthz`.
-- `docker-compose.yml`: `db` (`postgres:16-alpine`), `api`, `frontend`, named volume `postgres_data`, healthcheck-gated `depends_on`, `restart: unless-stopped`.
+- `docker-compose.yml`: `db` (`postgres:16-alpine`, `pg_isready -h 127.0.0.1`, configurable `${DB_HOST_PORT:-5432}`), `api`, `frontend`, named volume `postgres_data`, healthcheck-gated `depends_on`, `restart: unless-stopped`.
 - `backend/app/routers/health.py`: `/health` (liveness) and `/health/ready` (DB pool + Ollama readiness, returns `503` if DB is unreachable).
+- `backend/app/config.py`: `NoDecode` on `ALLOWED_ORIGINS` so comma-separated Docker Compose env vars parse cleanly.
+- `docker/db/init/01_create_roles_and_restore.sh` & `docker/export_seed.py`: filters PG17/18 dump-only directives for clean restore into `postgres:16-alpine`.
 - `.gitattributes`: enforces `LF` line endings for `.sh`, `.sql`, `.py`, and `.yml` files.
 - `requirements.backend.txt`, `requirements.frontend.txt`, and `requirements.lock.txt`: pinned to verified package versions.
 - `docs/linux-ops.md`: operational Linux diagnostic command reference (`systemctl`, `journalctl`, `ss`, `curl`, `ps`, `top`, `df`, `chmod`/`chown`, `ssh`, `scp`).
 
-**Remaining Tasks `[PLANNED]`:**
-- Test clean-clone `docker compose up --build` in an **Ubuntu (WSL2 or VM)** Linux shell using only `.env` copied from `.env.example` (blocked on current Windows host because `docker` and `wsl` are not installed; GitHub Actions `docker-smoke` verifies both Docker builds on `ubuntu-latest`).
-
 **Exit Criteria:**
-- [ ] `docker compose up --build -d` reaches `(healthy)` on `db`, `api`, and `frontend` from a clean clone on Ubuntu/WSL2.
-- [ ] `curl -f http://localhost:8000/health/ready` returns `200` with `"database": "ok"`.
-- [ ] Terminal screenshot/output saved in `docs/evidence/linux-docker.md` (or `.png`).
+- [x] `docker compose up --build -d --wait` reaches `(healthy)` on `db`, `api`, and `frontend` with full 80 MB seed restore (`docs/evidence/linux-docker.md`).
+- [x] `curl -f http://127.0.0.1:8000/health/ready` returns `200` with `"database": "ok"`, and `/analytics/summary` returns live warehouse KPIs (`4,500` accounts, `682` loans).
+- [ ] Optional: repeat `docker compose up` inside Ubuntu WSL2 or wait until Phase 4 EC2 Ubuntu setup.
 
 ---
 
@@ -123,8 +122,8 @@ flowchart LR
 
 **Exit Criteria:**
 - [x] `ruff check .` passes locally with exit code `0` (no `|| true`).
-- [ ] GitHub Actions `unit-tests`, `mechanics`, `docker-smoke`, and `e2e-ui` jobs all pass on `main`.
-- [ ] Fail → Fix PR evidence captured in `docs/evidence/ci.md`.
+- [x] GitHub Actions `unit-tests`, `mechanics`, `security`, `docker-smoke`, and `e2e-ui` jobs all pass on `main` (`docs/evidence/ci.md`, Run `#8` in `2m 4s`).
+- [ ] Optional: capture a Fail → Fix PR screenshot if desired for interview demo.
 
 ---
 

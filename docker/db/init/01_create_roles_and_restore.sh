@@ -66,7 +66,9 @@ SEED_DUMP="/seed/analytics_ml_seed.dump"
 
 if [ -f "$SEED_FILE" ]; then
     echo ">>> [Entrypoint] Restoring seed data from $SEED_FILE..."
-    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "$SEED_FILE"
+    # Strip PostgreSQL 17/18 dump-only directives so dumps taken with newer pg_dump restore cleanly into Postgres 16
+    grep -Ev '^(SET transaction_timeout|\\restrict |\\unrestrict )' "$SEED_FILE" \
+        | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB"
 elif [ -f "$SEED_DUMP" ]; then
     echo ">>> [Entrypoint] Restoring seed dump from $SEED_DUMP..."
     pg_restore --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --no-owner --no-privileges "$SEED_DUMP"

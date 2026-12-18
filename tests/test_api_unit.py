@@ -130,3 +130,15 @@ def test_copilot_query_endpoint(client):
     assert "intent" in data
     assert "mode" in data
     assert "answer" in data
+
+
+def test_settings_allowed_origins_comma_separated_env(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://127.0.0.1:8501,http://localhost:8501")
+    cfg = Settings(_env_file=None)
+    assert cfg.allowed_origins == ["http://127.0.0.1:8501", "http://localhost:8501"]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "*")
+    cfg_star = Settings(_env_file=None)
+    assert cfg_star.allowed_origins == ["*"]

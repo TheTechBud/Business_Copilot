@@ -183,6 +183,7 @@ jobs:
             -e API_DB_NAME=dummy \
             -e API_DB_USER=dummy \
             -e API_DB_PASSWORD=dummy \
+            -e ALLOWED_ORIGINS="http://127.0.0.1:8501,http://localhost:8501" \
             bic-backend:ci
 
           # Wait for container startup and probe /health
