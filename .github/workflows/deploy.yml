@@ -1,0 +1,112 @@
+name: Deploy to AWS (OIDC)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Optional image tag to deploy or roll back to (defaults to commit SHA)"
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-aws-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, Push ECR & Deploy EC2 via OIDC + SSM
+    runs-on: ubuntu-latest
+    # Remains skipped on push until ENABLE_AWS_DEPLOY == 'true' is set in Repo Variables
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_AWS_DEPLOY == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set image tag
+        id: meta
+        run: |
+          TAG="${{ inputs.image_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${{ github.sha }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Backend & Frontend images (when deploying current commit)
+        if: inputs.image_tag == ''
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          BACKEND_REPO: ${{ vars.ECR_BACKEND_REPO || 'bic-backend' }}
+          FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPO || 'bic-frontend' }}
+          IMAGE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker build -f docker/backend.Dockerfile \
+            -t "$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/$BACKEND_REPO:latest" .
+          docker push "$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$BACKEND_REPO:latest"
+
+          docker build -f docker/frontend.Dockerfile \
+            -t "$ECR_REGISTRY/$FRONTEND_REPO:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/$FRONTEND_REPO:latest" .
+          docker push "$ECR_REGISTRY/$FRONTEND_REPO:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$FRONTEND_REPO:latest"
+
+      - name: Deploy tagged images to EC2 via AWS SSM Run Command
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          BACKEND_REPO: ${{ vars.ECR_BACKEND_REPO || 'bic-backend' }}
+          FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPO || 'bic-frontend' }}
+          IMAGE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy Business Copilot tag $IMAGE_TAG" \
+            --parameters commands="[
+              \"set -euo pipefail\",
+              \"cd /opt/business-copilot\",
+              \"git pull --ff-only origin main || true\",
+              \"aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY\",
+              \"export ECR_REGISTRY=$ECR_REGISTRY ECR_BACKEND_REPO=$BACKEND_REPO ECR_FRONTEND_REPO=$FRONTEND_REPO IMAGE_TAG=$IMAGE_TAG AWS_REGION=$AWS_REGION\",
+              \"set -a && source .env && set +a\",
+              \"docker compose -f docker-compose.prod.yml pull\",
+              \"docker compose -f docker-compose.prod.yml up -d --remove-orphans\"
+            ]" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $CMD_ID"
+          aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$INSTANCE_ID"
+
+      - name: Smoke test live /health and /health/ready endpoints
+        env:
+          EC2_HOST: ${{ vars.EC2_PUBLIC_HOST }}
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS "http://$EC2_HOST:8000/health" && curl -fsS "http://$EC2_HOST:8000/health/ready"; then
+              echo "Production smoke test PASSED."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Production smoke test FAILED after 90s."
+          exit 1
