@@ -54,3 +54,10 @@ docker/db/seed/
 
 # Dependency lock (optional local tracking)
 # requirements.lock.txt
+
+# Terraform local state, plugins, and sensitive tfvars
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.tfplan

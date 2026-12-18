@@ -1,0 +1,12 @@
+# Optional remote state configuration (copy to backend.tf once bootstrap S3 bucket exists).
+# Uses Terraform >= 1.10 native S3 lockfile (no DynamoDB table needed).
+
+# terraform {
+#   backend "s3" {
+#     bucket       = "bic-terraform-state-<account-id>"
+#     key          = "prod/terraform.tfstate"
+#     region       = "us-east-1"
+#     encrypt      = true
+#     use_lockfile = true
+#   }
+# }
