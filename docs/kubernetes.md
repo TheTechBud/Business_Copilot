@@ -57,4 +57,9 @@ kubectl delete pod -n business-copilot -l app=bic-api
 kubectl get pods -n business-copilot
 ```
 
-Access the UI on `http://localhost:30501` (NodePort) or via `kubectl port-forward -n business-copilot svc/bic-frontend 8501:8501`.
+Access the UI locally via port-forwarding (works identically on Docker Desktop, `kind`, and `minikube`):
+```bash
+kubectl port-forward -n business-copilot svc/bic-frontend 8501:8501
+# Open http://localhost:8501
+```
+*(Note: On Linux VMs or direct-host clusters, `bic-frontend` is also exposed via `NodePort` `:30501`.)*
