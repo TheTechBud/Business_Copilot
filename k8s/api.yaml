@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bic-api
+  namespace: business-copilot
+  labels:
+    app: bic-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bic-api
+  template:
+    metadata:
+      labels:
+        app: bic-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: api
+          image: business_copilot-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: bic-config
+          env:
+            - name: API_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bic-db-secrets
+                  key: API_DB_PASSWORD
+            - name: COPILOT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bic-db-secrets
+                  key: COPILOT_DB_PASSWORD
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bic-api
+  namespace: business-copilot
+spec:
+  type: ClusterIP
+  selector:
+    app: bic-api
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http

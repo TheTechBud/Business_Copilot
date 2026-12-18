@@ -297,3 +297,18 @@ jobs:
         run: |
           terraform init -backend=false
           terraform validate
+
+  # --------------------------------------------------------------------------
+  # Stage 8: Kubernetes Manifest Render & Syntax Validation
+  # --------------------------------------------------------------------------
+  k8s-validate:
+    name: Kubernetes Kustomize Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Render Kubernetes manifests with kubectl kustomize
+        run: |
+          kubectl kustomize k8s/ > /tmp/rendered-k8s.yaml
+          python -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-k8s.yaml'))); print(f'Validated {len(docs)} Kubernetes resources')"

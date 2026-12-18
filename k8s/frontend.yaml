@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bic-frontend
+  namespace: business-copilot
+  labels:
+    app: bic-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bic-frontend
+  template:
+    metadata:
+      labels:
+        app: bic-frontend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: frontend
+          image: business_copilot-frontend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8501
+              name: http
+          envFrom:
+            - configMapRef:
+                name: bic-config
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bic-frontend
+  namespace: business-copilot
+spec:
+  type: NodePort
+  selector:
+    app: bic-frontend
+  ports:
+    - port: 8501
+      targetPort: 8501
+      nodePort: 30501
+      name: http

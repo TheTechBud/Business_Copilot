@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bic-config
+  namespace: business-copilot
+data:
+  PGDATABASE: "business_analytics_copilot"
+  API_DB_HOST: "bic-postgres"
+  API_DB_PORT: "5432"
+  API_DB_NAME: "business_analytics_copilot"
+  API_DB_USER: "api_reader"
+  COPILOT_DB_HOST: "bic-postgres"
+  COPILOT_DB_PORT: "5432"
+  COPILOT_DB_NAME: "business_analytics_copilot"
+  COPILOT_DB_USER: "copilot_reader"
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  ALLOWED_ORIGINS: "http://localhost:30501,http://127.0.0.1:30501,http://localhost:8501"
+  API_BASE_URL: "http://bic-api:8000"
+  OLLAMA_URL: "http://host.docker.internal:11434"
+  OLLAMA_MODEL: "mistral"

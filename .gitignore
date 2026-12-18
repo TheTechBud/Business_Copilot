@@ -61,3 +61,4 @@ docker/db/seed/
 *.tfstate.*
 terraform.tfvars
 *.tfplan
+k8s/secret.yaml
