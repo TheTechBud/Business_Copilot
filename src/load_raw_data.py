@@ -496,11 +496,25 @@ def main(argv: list[str] | None = None) -> None:
                         f"watermark={wm_before} -> {wm_after}"
                     )
                 else:
+                    ensure_audit_schema(cur)
                     meta = preflight(cur, reload=args.reload)
                     source_stats = {}
                     for table, filename in TABLES:
                         source_stats[table] = load_table(cur, table, DATA_DIR / filename, meta[table])
                     verify(cur, source_stats)
+                    # Keep the incremental watermark aligned with what was actually loaded.
+                    wm_row = cur.execute(
+                        """
+                        INSERT INTO etl_audit.watermarks (pipeline_name, last_watermark, updated_at)
+                        SELECT %s, MAX(date), now() FROM raw.trans HAVING MAX(date) IS NOT NULL
+                        ON CONFLICT (pipeline_name) DO UPDATE
+                           SET last_watermark = EXCLUDED.last_watermark,
+                               updated_at     = EXCLUDED.updated_at
+                        RETURNING last_watermark
+                        """,
+                        (PIPELINE_NAME,),
+                    ).fetchone()
+                    wm_after = int(wm_row[0]) if wm_row is not None else None
                     total_extracted = sum(s["rows"] for s in source_stats.values())
                     total_loaded = total_extracted
                     log("\nVerification passed. Committing ...")
