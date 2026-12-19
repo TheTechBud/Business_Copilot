@@ -311,11 +311,12 @@ def load_table_incremental(
     path: Path,
     columns: list[tuple[str, str]],
     watermark: int | None,
+    lookback_days: int = 7,
 ) -> dict:
     """
     Validate and idempotently merge rows into raw.<table> via TEMP table + ON CONFLICT DO NOTHING.
 
-    For `trans`, filters rows strictly newer than `watermark` (`date > watermark`) when set.
+    For `trans`, keeps rows on or after `watermark - lookback_days` (strictly `date > watermark` when 0).
     Counters returned:
       * `extracted`: total rows parsed from the source CSV file
       * `loaded`: rows actually inserted (or changed, once updates are enabled)
@@ -356,7 +357,9 @@ def load_table_incremental(
     new_watermark = watermark
     if table == "trans" and "date" in header:
         date_idx = header.index("date")
-        rows_to_stage, new_watermark = filter_incremental_rows(parsed_rows, date_idx, watermark)
+        rows_to_stage, new_watermark = filter_incremental_rows(
+            parsed_rows, date_idx, watermark, lookback_days=lookback_days
+        )
     else:
         rows_to_stage = parsed_rows
 
@@ -425,7 +428,11 @@ def main(argv: list[str] | None = None) -> None:
                             help="replace rows that are already in the raw tables (asks for confirmation)")
     mode_group.add_argument("--incremental", action="store_true",
                             help="idempotently load only new rows above the committed high-watermark")
+    parser.add_argument("--lookback-days", type=int, default=7,
+                        help="with --incremental: re-read this many days before the watermark for late rows (default: 7)")
     args = parser.parse_args(argv)
+    if args.lookback_days < 0:
+        parser.error("--lookback-days must be >= 0")
 
     for _, filename in TABLES:
         path = DATA_DIR / filename
@@ -473,7 +480,12 @@ def main(argv: list[str] | None = None) -> None:
                     wm_after = wm_before
                     for table, filename in TABLES:
                         res = load_table_incremental(
-                            cur, table, DATA_DIR / filename, meta[table], wm_before
+                            cur,
+                            table,
+                            DATA_DIR / filename,
+                            meta[table],
+                            wm_before,
+                            lookback_days=args.lookback_days,
                         )
                         total_extracted += res["extracted"]
                         total_loaded += res["loaded"]
