@@ -15,49 +15,40 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     CREATE SCHEMA IF NOT EXISTS ml;
 EOSQL
 
-# 2. Create reader roles with passwords from environment variables
+# 2. Create reader roles with passwords from environment variables (safely quoted via psql format())
 echo ">>> [Entrypoint] Creating and configuring application reader roles..."
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-    DO \$\$
-    BEGIN
-        -- api_reader (used by FastAPI backend)
-        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${API_DB_USER}') THEN
-            CREATE ROLE ${API_DB_USER} WITH LOGIN PASSWORD '${API_DB_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-        ELSE
-            ALTER ROLE ${API_DB_USER} WITH PASSWORD '${API_DB_PASSWORD}';
-        END IF;
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+    -v api_user="$API_DB_USER" -v api_pw="$API_DB_PASSWORD" \
+    -v copilot_user="$COPILOT_DB_USER" -v copilot_pw="$COPILOT_DB_PASSWORD" \
+    -v bi_user="$BI_DB_USER" -v bi_pw="$BI_DB_PASSWORD" \
+    -v target_db="$POSTGRES_DB" <<-'EOSQL'
+    SELECT format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', :'api_user', :'api_pw')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'api_user') \gexec
+    SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'api_user', :'api_pw') \gexec
 
-        -- copilot_reader (used by Copilot SQL executor)
-        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${COPILOT_DB_USER}') THEN
-            CREATE ROLE ${COPILOT_DB_USER} WITH LOGIN PASSWORD '${COPILOT_DB_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-        ELSE
-            ALTER ROLE ${COPILOT_DB_USER} WITH PASSWORD '${COPILOT_DB_PASSWORD}';
-        END IF;
+    SELECT format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', :'copilot_user', :'copilot_pw')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'copilot_user') \gexec
+    SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'copilot_user', :'copilot_pw') \gexec
 
-        -- bi_reader (used by Power BI / direct BI connections)
-        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${BI_DB_USER}') THEN
-            CREATE ROLE ${BI_DB_USER} WITH LOGIN PASSWORD '${BI_DB_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-        ELSE
-            ALTER ROLE ${BI_DB_USER} WITH PASSWORD '${BI_DB_PASSWORD}';
-        END IF;
-    END
-    \$\$;
+    SELECT format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', :'bi_user', :'bi_pw')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'bi_user') \gexec
+    SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'bi_user', :'bi_pw') \gexec
 
     -- Enforce read-only transactions by default on session level
-    ALTER ROLE ${API_DB_USER} SET default_transaction_read_only = 'on';
-    ALTER ROLE ${API_DB_USER} SET statement_timeout = '10s';
-    ALTER ROLE ${API_DB_USER} SET idle_in_transaction_session_timeout = '10s';
+    SELECT format('ALTER ROLE %I SET default_transaction_read_only = ''on''', :'api_user') \gexec
+    SELECT format('ALTER ROLE %I SET statement_timeout = ''10s''', :'api_user') \gexec
+    SELECT format('ALTER ROLE %I SET idle_in_transaction_session_timeout = ''10s''', :'api_user') \gexec
 
-    ALTER ROLE ${COPILOT_DB_USER} SET default_transaction_read_only = 'on';
-    ALTER ROLE ${COPILOT_DB_USER} SET statement_timeout = '5s';
-    ALTER ROLE ${COPILOT_DB_USER} SET idle_in_transaction_session_timeout = '10s';
+    SELECT format('ALTER ROLE %I SET default_transaction_read_only = ''on''', :'copilot_user') \gexec
+    SELECT format('ALTER ROLE %I SET statement_timeout = ''5s''', :'copilot_user') \gexec
+    SELECT format('ALTER ROLE %I SET idle_in_transaction_session_timeout = ''10s''', :'copilot_user') \gexec
 
-    ALTER ROLE ${BI_DB_USER} SET default_transaction_read_only = 'on';
-    ALTER ROLE ${BI_DB_USER} SET statement_timeout = '10s';
-    ALTER ROLE ${BI_DB_USER} SET idle_in_transaction_session_timeout = '10s';
+    SELECT format('ALTER ROLE %I SET default_transaction_read_only = ''on''', :'bi_user') \gexec
+    SELECT format('ALTER ROLE %I SET statement_timeout = ''10s''', :'bi_user') \gexec
+    SELECT format('ALTER ROLE %I SET idle_in_transaction_session_timeout = ''10s''', :'bi_user') \gexec
 
     -- Connect privilege
-    GRANT CONNECT ON DATABASE "${POSTGRES_DB}" TO ${API_DB_USER}, ${COPILOT_DB_USER}, ${BI_DB_USER};
+    SELECT format('GRANT CONNECT ON DATABASE %I TO %I, %I, %I', :'target_db', :'api_user', :'copilot_user', :'bi_user') \gexec
 EOSQL
 
 # 3. Check for seed dump and restore if present

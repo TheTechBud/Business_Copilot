@@ -6,7 +6,7 @@ lint:
 	ruff check .
 
 test:
-	$(PYTHON) -m pytest --ignore=tests/test_api_live_integration.py --ignore=tests/test_warehouse.py -q
+	$(PYTHON) -m pytest --ignore=tests/test_api_live_integration.py --ignore=tests/test_warehouse.py --ignore=tests/e2e -q
 
 up:
 	docker compose up --build -d --wait
