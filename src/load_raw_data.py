@@ -252,6 +252,47 @@ def ensure_audit_schema(cur) -> None:
         cur.execute(audit_sql.read_text(encoding="utf-8"))
 
 
+def ensure_audit_tables(password: str) -> None:
+    """Create etl_audit.* on a separate autocommit connection so audit rows survive load rollbacks."""
+    with psycopg.connect(password=password, autocommit=True, **DB_SETTINGS) as c:
+        with c.cursor() as cur:
+            ensure_audit_schema(cur)
+
+
+def audit_start(password: str, mode: str, wm_before: int | None = None) -> int:
+    """Insert a RUNNING audit row on an autocommit connection and return its run_id."""
+    with psycopg.connect(password=password, autocommit=True, **DB_SETTINGS) as c:
+        return c.execute(
+            "INSERT INTO etl_audit.pipeline_runs (pipeline_name, mode, status, watermark_before) "
+            "VALUES (%s, %s, 'RUNNING', %s) RETURNING run_id",
+            (PIPELINE_NAME, mode, wm_before),
+        ).fetchone()[0]
+
+
+def audit_finish(
+    password: str,
+    run_id: int,
+    status: str,
+    *,
+    wm_before: int | None = None,
+    wm_after: int | None = None,
+    rows_extracted: int = 0,
+    rows_loaded: int = 0,
+    error: str | None = None,
+) -> None:
+    """Finalize an audit row on an autocommit connection (records SUCCESS or FAILED + error)."""
+    with psycopg.connect(password=password, autocommit=True, **DB_SETTINGS) as c:
+        c.execute(
+            "UPDATE etl_audit.pipeline_runs "
+            "SET finished_at = now(), status = %s, "
+            "    watermark_before = COALESCE(%s, watermark_before), "
+            "    watermark_after = %s, "
+            "    rows_extracted = %s, rows_loaded = %s, error_message = %s "
+            "WHERE run_id = %s",
+            (status, wm_before, wm_after, rows_extracted, rows_loaded, error, run_id),
+        )
+
+
 def get_current_watermark(cur) -> int | None:
     """Fetch last committed watermark from etl_audit.watermarks or fallback to MAX(raw.trans.date)."""
     row = cur.execute(
@@ -275,6 +316,9 @@ def load_table_incremental(
     Validate and idempotently merge rows into raw.<table> via TEMP table + ON CONFLICT DO NOTHING.
 
     For `trans`, filters rows strictly newer than `watermark` (`date > watermark`) when set.
+    Counters returned:
+      * `extracted`: total rows parsed from the source CSV file
+      * `loaded`: rows actually inserted (or changed, once updates are enabled)
     """
     db_columns = [name for name, _ in columns]
     numeric = {name for name, data_type in columns if data_type in NUMERIC_TYPES}
@@ -343,10 +387,10 @@ def load_table_incremental(
     cur.execute(insert_query)
     loaded_count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     log(
-        f"  incremental {table}: extracted={len(rows_to_stage):,} loaded={loaded_count:,} "
-        f"in {time.time() - started:.2f}s"
+        f"  incremental {table}: extracted={len(parsed_rows):,} staged={len(rows_to_stage):,} "
+        f"loaded={loaded_count:,} in {time.time() - started:.2f}s"
     )
-    return {"extracted": len(rows_to_stage), "loaded": loaded_count, "watermark": new_watermark}
+    return {"extracted": len(parsed_rows), "loaded": loaded_count, "watermark": new_watermark}
 
 
 def final_report(password: str) -> None:
@@ -397,14 +441,22 @@ def main(argv: list[str] | None = None) -> None:
             return
 
     password = get_password()
+    mode = "incremental" if args.incremental else ("reload" if args.reload else "full")
     started = time.time()
+
+    # Create audit tables and write RUNNING row on an autocommit connection so failures survive rollback.
+    ensure_audit_tables(password)
+    run_id = audit_start(password, mode)
+    total_extracted = 0
+    total_loaded = 0
+    wm_before: int | None = None
+    wm_after: int | None = None
 
     try:
         # Leaving this block normally COMMITS; any exception inside it ROLLS BACK.
         with connect_with_retry(password=password, db_settings=DB_SETTINGS, logger=logger) as conn:
             with conn.cursor() as cur:
                 if args.incremental:
-                    ensure_audit_schema(cur)
                     wm_before = get_current_watermark(cur)
                     meta = preflight(cur, reload=False) if wm_before is None else None
                     if meta is None:
@@ -418,8 +470,6 @@ def main(argv: list[str] | None = None) -> None:
                         for tname, cname, dtype in rows:
                             meta.setdefault(tname, []).append((cname, dtype))
 
-                    total_extracted = 0
-                    total_loaded = 0
                     wm_after = wm_before
                     for table, filename in TABLES:
                         res = load_table_incremental(
@@ -441,15 +491,6 @@ def main(argv: list[str] | None = None) -> None:
                             """,
                             (PIPELINE_NAME, wm_after),
                         )
-                    cur.execute(
-                        """
-                        INSERT INTO etl_audit.pipeline_runs
-                            (pipeline_name, mode, finished_at, status, watermark_before, watermark_after,
-                             rows_extracted, rows_loaded)
-                        VALUES (%s, 'incremental', now(), 'SUCCESS', %s, %s, %s, %s)
-                        """,
-                        (PIPELINE_NAME, wm_before, wm_after, total_extracted, total_loaded),
-                    )
                     log(
                         f"Incremental run complete: extracted={total_extracted:,} loaded={total_loaded:,} "
                         f"watermark={wm_before} -> {wm_after}"
@@ -460,6 +501,8 @@ def main(argv: list[str] | None = None) -> None:
                     for table, filename in TABLES:
                         source_stats[table] = load_table(cur, table, DATA_DIR / filename, meta[table])
                     verify(cur, source_stats)
+                    total_extracted = sum(s["rows"] for s in source_stats.values())
+                    total_loaded = total_extracted
                     log("\nVerification passed. Committing ...")
     except Exception as exc:
         logger.error("LOAD FAILED. Nothing was committed (the database is unchanged).")
@@ -471,8 +514,30 @@ def main(argv: list[str] | None = None) -> None:
                 logger.error("  detail          : %s", diag.message_detail)
             if diag.context:
                 logger.error("  context         : %s", diag.context)
+        try:
+            audit_finish(
+                password,
+                run_id,
+                "FAILED",
+                wm_before=wm_before,
+                wm_after=wm_after,
+                rows_extracted=total_extracted,
+                rows_loaded=total_loaded,
+                error=str(exc)[:2000],
+            )
+        except Exception as audit_exc:
+            logger.error("Failed to record FAILED audit row: %s", audit_exc)
         raise
 
+    audit_finish(
+        password,
+        run_id,
+        "SUCCESS",
+        wm_before=wm_before,
+        wm_after=wm_after,
+        rows_extracted=total_extracted,
+        rows_loaded=total_loaded,
+    )
     log(f"Committed in {time.time() - started:.0f}s.")
     final_report(password)
     log("\nDone. All rows loaded, verified against the source files, and committed.")
