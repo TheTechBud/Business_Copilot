@@ -9,7 +9,7 @@ Creates synthetic, small .asc files with the exact schema and quirks of the real
   - 6 credit/debit cards (with 'YYMMDD 00:00:00' timestamp format)
   - 6 loans (statuses A, B, C, D)
   - 30 standing orders (with various k_symbols, empty strings, and spaces)
-  - 350 transactions (PRIJEM, VYDAJ, and the special VYBER type; realistic running balance)
+  - 340 transactions (PRIJEM, VYDAJ, and the special VYBER type; realistic running balance)
 
 Deterministic generation via random.seed(42).
 """
@@ -110,7 +110,8 @@ def generate_mini_berka(output_dir: Path) -> dict[str, int]:
     card_types = ["classic", "junior", "gold"]
     for c_idx, disp_id in enumerate([1, 3, 5, 7, 21, 22], start=1):
         ctype = card_types[c_idx % 3]
-        issued = f"940{c_idx:02d}15 00:00:00"
+        # Real format is "YYMMDD 00:00:00" (e.g. "931107 00:00:00"); month must be 01-12.
+        issued = f"94{((c_idx - 1) % 12) + 1:02d}15 00:00:00"
         cards.append((c_idx, disp_id, ctype, issued))
 
     with card_path.open("w", encoding="latin-1", newline="") as f:

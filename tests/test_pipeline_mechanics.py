@@ -85,6 +85,21 @@ def test_mini_berka_contains_czech_banking_quirks(tmp_path: Path):
     assert '"VYBER"' in trans_text, "Transaction fixture must include awkward VYBER type"
 
 
+def test_mini_berka_card_dates_are_valid_yymmdd(tmp_path: Path):
+    """Verifies card.asc issued timestamps contain valid 6-digit YYMMDD dates (month 01-12)."""
+    from datetime import date
+
+    generate_mini_berka(tmp_path)
+    lines = (tmp_path / "card.asc").read_text(encoding="latin-1").splitlines()[1:]
+    assert lines
+    for line in lines:
+        issued = line.split(";")[3].strip('"')
+        yymmdd, _time = issued.split(" ")
+        assert len(yymmdd) == 6, f"Expected 6-digit YYMMDD date, got {issued!r}"
+        # Raises ValueError if month is 00 or out of calendar range
+        date(1900 + int(yymmdd[:2]), int(yymmdd[2:4]), int(yymmdd[4:6]))
+
+
 # ============================================================================
 # 2. Loader Parsing & Integrity Mechanics (No DB needed)
 # ============================================================================
