@@ -1,7 +1,7 @@
 -- 08_descriptive_kpis.sql
 -- Phase 4 (start): descriptive KPIs on the analytics star schema. Read-only. Run AFTER 06/07 passed.
 -- One query at a time (Ctrl+Enter). "Expected" values were computed independently from the source files.
--- Definitions of every KPI are in docs/business_questions_and_kpis.md. Read them first.
+-- Definitions of every KPI are in copilot/semantic_layer.md (full notes kept locally in git-ignored Dont_upload/docs/). Read them first.
 --
 -- "Customer-initiated" below means: NOT is_bank_generated (excludes interest, penalty interest, statement fees).
 -- Bank postings happen to every account whether or not the customer does anything, so they say nothing about activity.

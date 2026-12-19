@@ -7,7 +7,7 @@ What it does, in order
   3. checks the chosen model again with a time-based split (train on earlier loans, test on 1997 loans)
   4. turns out-of-fold scores into a "review the riskiest 20%" rule and reports what that rule catches
   5. measures feature importance, fits the final model on all loans and explains every loan
-Every number it prints is measured, none are assumed. The model is NOT production ready (see docs/ml_methodology.md).
+Every number it prints is measured, none are assumed. The model is NOT production ready (see README.md Limitations and reports/ml/metrics.json).
 """
 
 from __future__ import annotations
