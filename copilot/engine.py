@@ -252,6 +252,7 @@ def execute_copilot_query(
     rows: List[Dict[str, Any]] = []
     doc_sources: List[Dict[str, Any]] = []
     executed_sql: Optional[str] = None
+    data_source: Optional[str] = None
 
     # 2. Handle Refusal or Educational Explanation
     if route.is_refusal or intent == "I15_out_of_scope":
@@ -265,6 +266,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": answer_obj.kind,
@@ -286,6 +288,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": "clarification",
@@ -308,6 +311,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": "fact",
@@ -317,7 +321,7 @@ def execute_copilot_query(
             "latency_ms": round((time.time() - t0) * 1000, 2)
         }
 
-    # 5. Handle Analytical Intents via SQL / Golden Cache
+    # 5. Handle Analytical Intents via SQL / explicit offline fallback
     query_key = intent
     if intent == "I1_business_summary":
         query_key = "I1_business_summary_year" if params.get("year") else "I1_business_summary_all"
@@ -335,15 +339,21 @@ def execute_copilot_query(
             stmt = text(safe_sql)
             result = db.execute(stmt, safe_params)
             rows = [dict(r._mapping) for r in result]
+            data_source = "live"
         except SqlRejected:
             logger.exception("canonical query rejected by SQL validator: %s", query_key)
             executed_sql = None
             rows = []
+            data_source = "error"
         except Exception:
+            logger.exception("canonical query failed: %s", query_key)
+            executed_sql = None
             rows = []
+            data_source = "error"
 
-    if not rows:
-        # Cache lookup
+    # Only fall back to reference cache when the DB query failed or no DB connection was supplied.
+    # A live query that legitimately returns 0 rows must NOT be replaced with cached figures.
+    if data_source == "error" or db is None:
         yr = str(params.get("year", ""))
         candidates = [
             f"{query_key}_{yr}".rstrip("_"),
@@ -354,6 +364,7 @@ def execute_copilot_query(
         for c in candidates:
             if c in GOLDEN_OFFLINE_CACHE:
                 rows = GOLDEN_OFFLINE_CACHE[c]
+                data_source = "offline_cache"
                 break
 
     answer_obj = compose_deterministic_answer(
@@ -364,14 +375,16 @@ def execute_copilot_query(
     )
 
     # 6. Run Grounding Check on Answer Text
-    grounding_ok, grounding_err = verify_grounding(answer_obj.summary, rows)
-    if not grounding_ok:
-        answer_obj.summary = f"Summary: {len(rows)} records found in database evidence."
+    if rows:
+        grounding_ok, _grounding_err = verify_grounding(answer_obj.summary, rows)
+        if not grounding_ok:
+            answer_obj.summary = f"Summary: {len(rows)} records found in database evidence."
 
     return {
         "question": question,
         "intent": intent,
         "mode": active_mode,
+        "data_source": data_source,
         "sql_query": executed_sql,
         "answer": answer_obj.summary,
         "kind": answer_obj.kind,

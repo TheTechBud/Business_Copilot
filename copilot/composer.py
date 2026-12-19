@@ -75,6 +75,23 @@ def compose_deterministic_answer(
             kind="clarification"
         )
 
+    # ── Empty evidence guard for analytical intents ───────────────────────────
+    data_intents = {
+        "I1_business_summary", "I2_trend", "I3_category_mix", "I4_regions",
+        "I5_accounts", "I6_fee_income", "I7_loan_overview",
+        "I8_loan_trouble_by_region", "I9_highest_risk_loans",
+        "I10_explain_loan", "I11_account_lookup", "I12_segments",
+    }
+    if intent in data_intents and not rows:
+        return CopilotAnswer(
+            summary="No matching data was found for that selection.",
+            facts=[],
+            model_scores=[],
+            recommendations=[],
+            caveats=[COVERAGE_CAVEAT],
+            kind="model_score" if intent in ("I9_highest_risk_loans", "I10_explain_loan", "I12_segments") else "fact",
+        )
+
     # ── Intent I1: Business Summary ───────────────────────────────────────────
     if intent == "I1_business_summary":
         year = parameters.get("year")

@@ -14,6 +14,7 @@ class CopilotQueryResponse(BaseModel):
     question: str
     intent: str
     mode: Literal["templates", "llm", "fallback"]
+    data_source: Optional[Literal["live", "offline_cache", "error"]] = None
     sql_query: Optional[str] = None
     answer: str
     kind: Literal["fact", "model_score", "recommendation", "clarification"]

@@ -176,4 +176,70 @@ def test_engine_query_adversarial_rejected():
     resp = execute_copilot_query("1; DROP TABLE analytics.fact_loans;")
     assert resp["intent"] == "I15_out_of_scope"
     assert resp["sql_query"] is None
+    assert resp["data_source"] is None
     assert "Refused" in resp["answer"]
+
+
+def test_engine_db_failure_marks_offline_cache_or_error(monkeypatch):
+    from unittest.mock import MagicMock
+    import copilot.engine as eng
+
+    bad_db = MagicMock()
+    bad_db.execute.side_effect = RuntimeError("db down")
+
+    resp_cached = execute_copilot_query("What was fee income in 1997?", db=bad_db)
+    assert resp_cached["data_source"] == "offline_cache"
+    assert resp_cached["sql_query"] is None
+    assert "750,537.20" in resp_cached["answer"]
+
+    # When no cache entry exists for the failing query, data_source stays "error"
+    monkeypatch.setattr(eng, "GOLDEN_OFFLINE_CACHE", {})
+    resp_uncached = execute_copilot_query("What was fee income in 1997?", db=bad_db)
+    assert resp_uncached["data_source"] == "error"
+    assert resp_uncached["sql_query"] is None
+
+
+def test_engine_live_empty_rows_does_not_fall_back_to_cache():
+    from unittest.mock import MagicMock
+
+    empty_db = MagicMock()
+    empty_db.execute.return_value = []
+
+    resp = execute_copilot_query("What was fee income in 1997?", db=empty_db)
+    assert resp["data_source"] == "live"
+    assert resp["sql_query"] is not None
+    assert resp["data"] == []
+    assert "750,537.20" not in resp["answer"]
+    assert "no matching data" in resp["answer"].lower()
+
+
+def test_engine_live_rows_marks_live():
+    from unittest.mock import MagicMock
+
+    live_row = MagicMock()
+    live_row._mapping = {"total_loans": 6, "trouble_loans": 2}
+    live_db = MagicMock()
+    live_db.execute.return_value = [live_row]
+
+    resp = execute_copilot_query("How many loans are in trouble?", db=live_db)
+    assert resp["data_source"] == "live"
+    assert resp["sql_query"] is not None
+    assert "6 loans" in resp["answer"] and "2" in resp["answer"]
+
+
+def test_engine_rejects_unsafe_patched_template(monkeypatch):
+    from unittest.mock import MagicMock
+    import copilot.engine as eng
+
+    monkeypatch.setitem(
+        eng.CANONICAL_QUERIES,
+        "I7_loan_overview",
+        "SELECT 1 FROM analytics.fact_loans; DROP TABLE analytics.fact_loans;",
+    )
+    monkeypatch.setattr(eng, "GOLDEN_OFFLINE_CACHE", {})
+    db = MagicMock()
+
+    resp = execute_copilot_query("How many loans are in trouble?", db=db)
+    assert resp["data_source"] == "error"
+    assert resp["sql_query"] is None
+    db.execute.assert_not_called()
