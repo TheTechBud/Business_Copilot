@@ -305,6 +305,49 @@ def get_current_watermark(cur) -> int | None:
     return int(fallback) if fallback is not None else None
 
 
+def build_upsert_query(table: str, header: list[str], stage_name: str) -> sql.Composable:
+    """
+    Build an idempotent INSERT ... ON CONFLICT DO UPDATE statement that only writes changed rows.
+
+    Using `IS DISTINCT FROM` treats NULL == NULL so unchanged re-reads stay at rowcount=0.
+    Deletes in the source are not detected here (requires `--reload`).
+    """
+    pk_name = PRIMARY_KEYS[table]
+    col_list = sql.SQL(", ").join(sql.Identifier(name) for name in header)
+    pk_col = sql.Identifier(pk_name)
+    non_pk = [c for c in header if c != pk_name]
+
+    if not non_pk:
+        return sql.SQL(
+            "INSERT INTO {} ({}) SELECT {} FROM {} ON CONFLICT ({}) DO NOTHING"
+        ).format(table_ident(table), col_list, col_list, sql.Identifier(stage_name), pk_col)
+
+    set_clause = sql.SQL(", ").join(
+        sql.SQL("{} = EXCLUDED.{}").format(sql.Identifier(c), sql.Identifier(c))
+        for c in non_pk
+    )
+    target_row = sql.SQL(", ").join(
+        sql.SQL("{}.{}").format(table_ident(table), sql.Identifier(c)) for c in non_pk
+    )
+    excluded_row = sql.SQL(", ").join(
+        sql.SQL("EXCLUDED.{}").format(sql.Identifier(c)) for c in non_pk
+    )
+    return sql.SQL(
+        "INSERT INTO {} ({}) SELECT {} FROM {} "
+        "ON CONFLICT ({}) DO UPDATE SET {} "
+        "WHERE ({}) IS DISTINCT FROM ({})"
+    ).format(
+        table_ident(table),
+        col_list,
+        col_list,
+        sql.Identifier(stage_name),
+        pk_col,
+        set_clause,
+        target_row,
+        excluded_row,
+    )
+
+
 def load_table_incremental(
     cur,
     table: str,
@@ -314,12 +357,13 @@ def load_table_incremental(
     lookback_days: int = 7,
 ) -> dict:
     """
-    Validate and idempotently merge rows into raw.<table> via TEMP table + ON CONFLICT DO NOTHING.
+    Validate and idempotently upsert rows into raw.<table> via TEMP table + ON CONFLICT DO UPDATE.
 
     For `trans`, keeps rows on or after `watermark - lookback_days` (strictly `date > watermark` when 0).
+    Deletes in the source are not detected by incremental mode (run `--reload` for deletes).
     Counters returned:
       * `extracted`: total rows parsed from the source CSV file
-      * `loaded`: rows actually inserted (or changed, once updates are enabled)
+      * `loaded`: rows inserted or actually updated (`IS DISTINCT FROM`)
     """
     db_columns = [name for name, _ in columns]
     numeric = {name for name, data_type in columns if data_type in NUMERIC_TYPES}
@@ -382,11 +426,7 @@ def load_table_incremental(
         for row_vals in rows_to_stage:
             copy.write_row(row_vals)
 
-    col_list = sql.SQL(", ").join(sql.Identifier(name) for name in header)
-    pk_col = sql.Identifier(PRIMARY_KEYS[table])
-    insert_query = sql.SQL(
-        "INSERT INTO {} ({}) SELECT {} FROM {} ON CONFLICT ({}) DO NOTHING"
-    ).format(table_ident(table), col_list, col_list, sql.Identifier(stage_name), pk_col)
+    insert_query = build_upsert_query(table, header, stage_name)
     cur.execute(insert_query)
     loaded_count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     log(
