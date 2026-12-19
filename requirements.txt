@@ -1,5 +1,7 @@
-# Phase 2-3 need psycopg (+ pytest for tests). The ML phase adds scikit-learn, joblib and matplotlib.
-# Once everything works, pin exact versions with:  python -m pip freeze > requirements.lock.txt
+# Unpinned top-level dependencies for local development (not a lockfile).
+# For reproducible installs and CI, use:  pip install -r requirements.lock.txt
+# Regenerate the lockfile in a clean venv with:  pip install pip-tools && pip-compile
+# Note: tabulate is an optional formatter (src/analysis/loan_statistics.py falls back cleanly).
 pandas
 numpy
 SQLAlchemy
