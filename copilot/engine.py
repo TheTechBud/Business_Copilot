@@ -15,6 +15,7 @@ Follows Master Plan Section 20.2:
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -25,6 +26,9 @@ from copilot.retrieval import retrieve_definitions
 from copilot.composer import compose_deterministic_answer, COVERAGE_CAVEAT
 from copilot.grounding import verify_grounding
 from copilot.llm import check_ollama_status, llm_classify_intent
+from copilot.validator import SqlRejected, validate_sql
+
+logger = logging.getLogger("copilot.engine")
 
 
 # Canonical queries mapped to intents
@@ -322,10 +326,19 @@ def execute_copilot_query(
 
     if sql_template and db is not None:
         try:
-            executed_sql = sql_template
-            stmt = text(sql_template)
-            result = db.execute(stmt, params)
+            max_rows = 200
+            safe_sql = validate_sql(sql_template, max_rows=max_rows)
+            safe_params = dict(params)
+            if "top_n" in safe_params and isinstance(safe_params["top_n"], int):
+                safe_params["top_n"] = max(1, min(safe_params["top_n"], max_rows))
+            executed_sql = safe_sql
+            stmt = text(safe_sql)
+            result = db.execute(stmt, safe_params)
             rows = [dict(r._mapping) for r in result]
+        except SqlRejected:
+            logger.exception("canonical query rejected by SQL validator: %s", query_key)
+            executed_sql = None
+            rows = []
         except Exception:
             rows = []
 

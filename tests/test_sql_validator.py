@@ -119,3 +119,18 @@ def test_adversarial_queries_rejected(attack_query, expected_code):
     with pytest.raises(SqlRejected) as exc_info:
         validate_sql(attack_query)
     assert exc_info.value.code == expected_code
+
+
+def test_valid_select_preserves_named_limit_parameter():
+    sql = "SELECT loan_id FROM analytics.fact_loans ORDER BY loan_id LIMIT :top_n"
+    result = validate_sql(sql, max_rows=200)
+    assert "LIMIT :top_n" in result
+    assert result.upper().count("LIMIT") == 1
+
+
+def test_all_canonical_queries_pass_validator_without_duplicate_limit():
+    from copilot.engine import CANONICAL_QUERIES
+
+    for key, query in CANONICAL_QUERIES.items():
+        safe = validate_sql(query, max_rows=200)
+        assert safe.upper().count("LIMIT") == 1, f"{key} produced invalid LIMIT clause: {safe}"
