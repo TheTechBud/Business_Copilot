@@ -121,7 +121,7 @@ jobs:
           RUN_MECHANICS_DB_TESTS: "1"
           PYTHONPATH: src:backend:copilot
         run: |
-          python -m pytest tests/test_pipeline_mechanics.py -v
+          python -m pytest tests/test_pipeline_mechanics.py tests/test_pipeline_invariants.py tests/test_incremental_behaviour.py -v
 
   # --------------------------------------------------------------------------
   # Stage 4: Security Audit & Secret Detection
