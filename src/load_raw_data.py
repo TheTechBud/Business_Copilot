@@ -24,15 +24,14 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import time
 from decimal import Decimal, InvalidOperation
-from getpass import getpass
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
 
+from db_config import DB_SETTINGS, get_password
 from etl_utils import configure_etl_logging, connect_with_retry, filter_incremental_rows
 
 # --------------------------------------------------------------------------
@@ -47,13 +46,6 @@ ENCODING = "latin-1"  # never fails to decode; the Berka files are plain ASCII a
 PROGRESS_EVERY = 100_000
 NUMERIC_TYPES = {"smallint", "integer", "bigint", "numeric"}
 EXPECTED_FOREIGN_KEYS = 8
-
-DB_SETTINGS = {
-    "host": os.environ.get("PGHOST", "localhost"),
-    "port": int(os.environ.get("PGPORT", "5432")),
-    "dbname": os.environ.get("PGDATABASE", "business_analytics_copilot"),
-    "user": os.environ.get("PGUSER", "postgres"),
-}
 
 # Parents before children (foreign-key safe order): (table, source file)
 TABLES = [
@@ -404,7 +396,7 @@ def main(argv: list[str] | None = None) -> None:
             log("Cancelled. Nothing was changed.")
             return
 
-    password = os.environ.get("PGPASSWORD") or getpass(f"PostgreSQL password for user {DB_SETTINGS['user']}: ")
+    password = get_password()
     started = time.time()
 
     try:
