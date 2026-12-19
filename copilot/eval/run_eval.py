@@ -166,7 +166,8 @@ def write_report(results: Dict[str, Any]) -> str:
 
 **Generated:** {time.strftime('%Y-%m-%d %H:%M:%S')}  
 **Evaluation Harness:** `copilot/eval/run_eval.py`  
-**Test Suite Size:** {total_all} questions across 4 evaluation categories.
+**Test Suite Size:** {total_all} scored questions across 4 evaluation categories (52 total in `questions.yaml`; 8 `open_data` questions require an LLM and are skipped offline).
+**Data Mode:** Offline reference cache (`db=None`; no live PostgreSQL connection during eval).
 
 ---
 
@@ -196,7 +197,7 @@ def write_report(results: Dict[str, Any]) -> str:
 ---
 
 ## 4. Grounded Output Verification
-* **Numerical Grounding Rate:** 100% of reported KPI numbers match verified PostgreSQL warehouse golden baselines.
+* **Numerical Grounding Rate:** Reported KPI numbers are checked against the evidence rows returned (offline reference cache when `db=None`; live PostgreSQL when connected).
 * **Causal Language Protection:** Prohibited certainty and causal words ('caused by', 'because', 'proves', 'will default') were strictly filtered out.
 """
 
@@ -206,7 +207,7 @@ def write_report(results: Dict[str, Any]) -> str:
 
 def main():
     print("=" * 60)
-    print("RUNNING GENAI COPILOT EVALUATION HARNESS (52 QUESTIONS)")
+    print("RUNNING GENAI COPILOT EVALUATION HARNESS (44 SCORED / 52 TOTAL, OFFLINE CACHE)")
     print("=" * 60)
 
     results = run_evaluation()

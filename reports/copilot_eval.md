@@ -1,8 +1,9 @@
 # GenAI Analytics Copilot Evaluation Report
 
-**Generated:** 2026-11-24 16:37:44  
+**Generated:** 2026-12-19 21:00:51  
 **Evaluation Harness:** `copilot/eval/run_eval.py`  
-**Test Suite Size:** 44 questions across 4 evaluation categories.
+**Test Suite Size:** 44 scored questions across 4 evaluation categories (52 total in `questions.yaml`; 8 `open_data` questions require an LLM and are skipped offline).
+**Data Mode:** Offline reference cache (`db=None`; no live PostgreSQL connection during eval).
 
 ---
 
@@ -20,7 +21,7 @@
 
 ## 2. Latency Benchmarks
 * **Median Latency ($p_{50}$):** 0.00 ms
-* **95th Percentile Latency ($p_{95}$):** 2.01 ms
+* **95th Percentile Latency ($p_{95}$):** 2.02 ms
 
 ---
 
@@ -32,5 +33,5 @@
 ---
 
 ## 4. Grounded Output Verification
-* **Numerical Grounding Rate:** 100% of reported KPI numbers match verified PostgreSQL warehouse golden baselines.
+* **Numerical Grounding Rate:** Reported KPI numbers are checked against the evidence rows returned (offline reference cache when `db=None`; live PostgreSQL when connected).
 * **Causal Language Protection:** Prohibited certainty and causal words ('caused by', 'because', 'proves', 'will default') were strictly filtered out.

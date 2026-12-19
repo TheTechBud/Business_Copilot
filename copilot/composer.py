@@ -126,11 +126,12 @@ def compose_deterministic_answer(
             fee_income = r.get("fee_income", 2724081.50)
             loans = r.get("total_loans", 682)
             trouble = r.get("trouble_loans", 76)
+            trouble_pct = (float(trouble) / float(loans) * 100.0) if loans else 0.0
 
             summary = (
                 f"All-time performance (1993–1998): {tx_count:,} customer-initiated transactions "
                 f"with net cash flow of CZK {net_flow:,.2f}. Fee income totaled CZK {fee_income:,.2f}. "
-                f"Of {loans:,} granted loans, {trouble} (11.1%) experienced trouble."
+                f"Of {loans:,} granted loans, {trouble} ({trouble_pct:.1f}%) experienced trouble."
             )
             return CopilotAnswer(
                 summary=summary,
@@ -138,7 +139,7 @@ def compose_deterministic_answer(
                     AnswerFact(text=f"Total customer transactions: {tx_count:,}"),
                     AnswerFact(text=f"Total net cash flow: CZK {net_flow:,.2f}"),
                     AnswerFact(text=f"Total fee income: CZK {fee_income:,.2f}"),
-                    AnswerFact(text=f"Trouble loans: {trouble} of {loans:,} (11.1%)")
+                    AnswerFact(text=f"Trouble loans: {trouble} of {loans:,} ({trouble_pct:.1f}%)")
                 ],
                 caveats=[COVERAGE_CAVEAT],
                 kind="fact"
@@ -236,10 +237,10 @@ def compose_deterministic_answer(
             rank = r.get("risk_rank", "—")
             score = r.get("risk_score", 0.0)
             band = r.get("risk_band", "high")
-            amt = r.get("amount", 0)
+            amt = r.get("loan_amount", r.get("amount", 0))
             model_scores.append(
                 AnswerModelScore(
-                    text=f"Loan #{lid}: Rank #{rank}, Score {score:.4f} (Band: {band}), Amount CZK {amt:,.0f}"
+                    text=f"Loan #{lid}: Rank #{rank}, Score {float(score):.4f} (Band: {band}), Amount CZK {float(amt):,.0f}"
                 )
             )
 
@@ -268,21 +269,25 @@ def compose_deterministic_answer(
     if intent == "I10_explain_loan":
         lid = parameters.get("loan_id", 4959)
         r = rows[0] if rows else {}
-        score = r.get("risk_score", 0.8920)
-        rank = r.get("risk_rank", 12)
-        band = r.get("risk_band", "high")
-        trouble = r.get("is_trouble", True)
-        amt = r.get("amount", 96000)
-        factors = r.get("top_factors", [
-            {"factor": "min_balance_pre_180d", "direction": "low", "value": 1200},
-            {"factor": "loan_amount", "direction": "high", "value": 96000}
-        ])
+        score = r.get("risk_score")
+        rank = r.get("risk_rank")
+        band = r.get("risk_band")
+        trouble = r.get("is_trouble", False)
+        amt = r.get("loan_amount", r.get("amount", 0))
+        factors = r.get("top_factors") or []
 
-        summary = (
-            f"Loan #{lid} has risk score {score:.4f} (Rank #{rank}, Band: {band}). "
-            f"Principal amount: CZK {amt:,.0f}. Trouble status: {'Yes' if trouble else 'No'}."
-        )
-        scores_list = [AnswerModelScore(text=f"Risk Score: {score:.4f} | Rank: #{rank} | Band: {band}")]
+        if score is not None and rank is not None:
+            summary = (
+                f"Loan #{lid} has risk score {float(score):.4f} (Rank #{rank}, Band: {band}). "
+                f"Principal amount: CZK {float(amt):,.0f}. Trouble status: {'Yes' if trouble else 'No'}."
+            )
+            scores_list = [AnswerModelScore(text=f"Risk Score: {float(score):.4f} | Rank: #{rank} | Band: {band}")]
+        else:
+            summary = (
+                f"Loan #{lid} principal amount: CZK {float(amt):,.0f}. "
+                f"Trouble status: {'Yes' if trouble else 'No'}. No ML risk score is available."
+            )
+            scores_list = []
         for f in factors:
             factor_name = f.get("factor", "")
             direction = f.get("direction", "")
@@ -309,45 +314,60 @@ def compose_deterministic_answer(
 
     # ── Intent I2: Trend / Time-series ───────────────────────────────────────
     if intent == "I2_trend":
+        first = rows[0]
+        last = rows[-1]
         summary = (
-            "Customer transactions expanded significantly between 1993 (35,420 transactions) "
-            "and 1998 (219,524 transactions) as new accounts were onboarded."
+            f"Customer-initiated transactions moved from {int(first.get('tx_count', 0)):,} in {first.get('year')} "
+            f"to {int(last.get('tx_count', 0)):,} in {last.get('year')}."
         )
+        facts = [
+            AnswerFact(text=f"{r.get('year')}: {int(r.get('tx_count', 0)):,} customer transactions")
+            for r in rows
+        ]
         return CopilotAnswer(
             summary=summary,
-            facts=[
-                AnswerFact(text="1993: 35,420 transactions | Net flow CZK 18,295,308.20"),
-                AnswerFact(text="1998: 219,524 transactions | Net flow CZK 27,145,207.10")
-            ],
+            facts=facts,
             caveats=[COVERAGE_CAVEAT],
             kind="fact"
         )
 
     # ── Intent I3: Category Mix ──────────────────────────────────────────────
     if intent == "I3_category_mix":
-        summary = (
-            "The largest customer-initiated transaction volume is cash withdrawals (CZK 108.3M), "
-            "followed by household payments (CZK 34.2M) and loan installments (CZK 28.1M)."
-        )
+        top = rows[:3]
+        parts = [
+            f"{str(r.get('txn_category', '')).replace('_', ' ')} (CZK {float(r.get('total_amount', 0)):,.2f})"
+            for r in top
+        ]
+        summary = f"The largest customer-initiated transaction categories by amount are {', '.join(parts)}."
+        facts = [
+            AnswerFact(
+                text=f"{str(r.get('txn_category', '')).replace('_', ' ').title()}: CZK {float(r.get('total_amount', 0)):,.2f}"
+            )
+            for r in rows[:5]
+        ]
         return CopilotAnswer(
             summary=summary,
-            facts=[
-                AnswerFact(text="Cash withdrawals: CZK 108.3M across 434,710 transactions"),
-                AnswerFact(text="Household payments: CZK 34.2M across 132,150 transactions"),
-                AnswerFact(text="Loan payments: CZK 28.1M across 68,200 transactions")
-            ],
+            facts=facts,
             caveats=[COVERAGE_CAVEAT],
             kind="fact"
         )
 
     # ── Intent I11: Single Account Lookup ───────────────────────────────────
     if intent == "I11_account_lookup":
-        aid = parameters.get("account_id", 1)
-        summary = f"Account #{aid} is located in district South Bohemia (Pisek) and was opened in 1995."
+        r = rows[0]
+        aid = r.get("account_id", parameters.get("account_id"))
+        region = r.get("region", "unknown")
+        district = r.get("district_name", "unknown")
+        opened = r.get("opened_date", "unknown")
+        freq = r.get("statement_frequency", "unknown")
+        summary = (
+            f"Account #{aid} is in {region} ({district}), opened on {opened} "
+            f"with statement frequency '{freq}'."
+        )
         return CopilotAnswer(
             summary=summary,
             facts=[
-                AnswerFact(text=f"Account #{aid}: Region South Bohemia, Statement frequency: monthly"),
+                AnswerFact(text=f"Account #{aid}: Region {region} ({district}), Statement frequency: {freq}"),
                 AnswerFact(text="Intra-day timestamps are not recorded; closing balance cannot be proven.")
             ],
             caveats=[COVERAGE_CAVEAT],
