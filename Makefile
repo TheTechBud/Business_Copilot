@@ -1,4 +1,4 @@
-.PHONY: lint test up down bronze k8s-render tf-fmt
+.PHONY: lint test up down demo bronze k8s-render tf-fmt
 
 PYTHON ?= python
 
@@ -10,6 +10,10 @@ test:
 
 up:
 	docker compose up --build -d --wait
+
+demo:
+	$(PYTHON) docker/make_demo_seed.py
+	DEMO_DATA=1 docker compose up --build -d --wait
 
 down:
 	docker compose down

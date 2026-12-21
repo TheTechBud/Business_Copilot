@@ -138,3 +138,17 @@ def test_copilot_query_raises_on_error(mock_post):
     )
     with pytest.raises(RuntimeError, match="Query too long"):
         api_client.copilot_query("x" * 1000)
+
+
+def test_demo_data_flag_detection(monkeypatch):
+    from lib import labels
+
+    monkeypatch.delenv("DEMO_DATA", raising=False)
+    assert labels.is_demo_data() is False
+
+    for truthy in ("1", "true", "TRUE", "yes"):
+        monkeypatch.setenv("DEMO_DATA", truthy)
+        assert labels.is_demo_data() is True
+
+    monkeypatch.setenv("DEMO_DATA", "0")
+    assert labels.is_demo_data() is False

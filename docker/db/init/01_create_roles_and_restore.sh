@@ -51,9 +51,10 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
     SELECT format('GRANT CONNECT ON DATABASE %I TO %I, %I, %I', :'target_db', :'api_user', :'copilot_user', :'bi_user') \gexec
 EOSQL
 
-# 3. Check for seed dump and restore if present
+# 3. Check for seed dump and restore if present (prefers full real seed, falls back to synthetic demo seed)
 SEED_FILE="/seed/analytics_ml_seed.sql"
 SEED_DUMP="/seed/analytics_ml_seed.dump"
+DEMO_SEED_FILE="/seed/demo_seed.sql"
 
 if [ -f "$SEED_FILE" ]; then
     echo ">>> [Entrypoint] Restoring seed data from $SEED_FILE..."
@@ -63,8 +64,12 @@ if [ -f "$SEED_FILE" ]; then
 elif [ -f "$SEED_DUMP" ]; then
     echo ">>> [Entrypoint] Restoring seed dump from $SEED_DUMP..."
     pg_restore --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --no-owner --no-privileges "$SEED_DUMP"
+elif [ -f "$DEMO_SEED_FILE" ]; then
+    echo ">>> [Entrypoint] Restoring DEMO DATA (synthetic) from $DEMO_SEED_FILE..."
+    grep -Ev '^(SET transaction_timeout|\\restrict |\\unrestrict )' "$DEMO_SEED_FILE" \
+        | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB"
 else
-    echo ">>> [Entrypoint] Notice: No seed file found in /seed/ (analytics_ml_seed.sql or analytics_ml_seed.dump)."
+    echo ">>> [Entrypoint] Notice: No seed file found in /seed/ (analytics_ml_seed.sql, analytics_ml_seed.dump, or demo_seed.sql)."
     echo ">>> [Entrypoint] Schemas analytics and ml exist; tables can be populated via migrations or seed dump."
 fi
 

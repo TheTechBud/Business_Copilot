@@ -89,6 +89,7 @@ services:
       - "127.0.0.1:8501:8501"
     environment:
       API_BASE_URL: http://api:8000
+      DEMO_DATA: ${DEMO_DATA:-0}
     depends_on:
       api:
         condition: service_healthy

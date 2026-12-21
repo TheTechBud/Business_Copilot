@@ -5,7 +5,7 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Production%20Ready-009688.svg)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.67-FF4B4B.svg)
-![Tests](https://img.shields.io/badge/Tests-239%20Collected-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-241%20Collected-brightgreen.svg)
 ![Copilot Eval](https://img.shields.io/badge/Copilot%20Eval-44%2F44%20(Scored%2C%20Offline%20Cache)-brightgreen.svg)
 
 An enterprise-grade, end-to-end banking analytics platform, machine learning credit risk engine, and guarded natural-language GenAI Copilot built on a verified Czech retail banking warehouse (1993–1998, 1.05M transactions).
@@ -40,7 +40,7 @@ flowchart TD
 
 ## Key Measured Results
 
-All metrics are deterministically verified by 69 warehouse quality checks, out-of-time model testing, and 239 collected pytest tests (`228` in `tests/` + `11` in `frontend/tests/`).
+All metrics are deterministically verified by 69 warehouse quality checks, out-of-time model testing, and 241 collected pytest tests (`229` in `tests/` + `12` in `frontend/tests/`).
 
 | Metric / Check | Value | Verification Source |
 |---|---:|---|
@@ -141,18 +141,22 @@ All metrics are deterministically verified by 69 warehouse quality checks, out-o
 
 ---
 
-### Option B: Docker Compose (Recommended for Reviewers)
+### Option B: Docker Compose (Fresh-Clone Demo)
 
-1. **Export the seed dump from your local warehouse:**
-   ```powershell
-   python docker/export_seed.py
-   ```
-   *Generates `docker/db/seed/analytics_ml_seed.sql` (76.5 MB, git-ignored).*
+From a fresh clone (no real Berka files required), Docker automatically falls back to the tiny committed **synthetic** seed dump (`docker/db/seed/demo_seed.sql`, 170 KB — 20 accounts, 6 loans, 340 transactions) and shows a clear **DEMO DATA (synthetic)** banner when `DEMO_DATA=1`:
 
-2. **Launch the multi-container stack:**
-   ```bash
-   docker compose up --build
-   ```
+```bash
+cp .env.example .env
+# Set PGPASSWORD, API_DB_PASSWORD, COPILOT_DB_PASSWORD, BI_DB_PASSWORD in .env
+DEMO_DATA=1 docker compose up --build
+```
+*(Or regenerate the synthetic seed and launch with `make demo`.)*
+
+If you have the full local Berka warehouse, export the real seed dump instead (git-ignored; automatically takes precedence over `demo_seed.sql`):
+```powershell
+python docker/export_seed.py   # generates docker/db/seed/analytics_ml_seed.sql
+docker compose up --build
+```
 
 3. **Access Services:**
    * **Streamlit Dashboard:** [http://localhost:8501](http://localhost:8501)
@@ -214,7 +218,7 @@ Business_Copilot/
 │   ├── train_loan_risk.py       # Leakage-safe Random Forest risk classifier
 │   ├── build_segments.py        # RFM customer segmentation pipeline
 │   └── create_db_roles.py       # Least-privilege role provisioning
-├── tests/                       # Automated Test Suite (228 tests; + 11 frontend = 239)
+├── tests/                       # Automated Test Suite (229 tests; + 12 frontend = 241)
 │   ├── fixtures/                # Synthetic mini-Berka generator (make_mini_berka.py)
 │   ├── test_pipeline_mechanics.py   # Structural pipeline tests for CI without raw data
 │   ├── test_pipeline_invariants.py  # Dataset-independent warehouse invariants
@@ -251,8 +255,8 @@ python -m copilot.eval
 ```
 
 **Test Collection:**
-- **`tests/`:** `228` collected (unit, security, contract, mechanics, invariants, incremental, warehouse golden, live API, E2E)
-- **`frontend/tests/`:** `11` collected
+- **`tests/`:** `229` collected (unit, security, contract, mechanics, invariants, incremental, warehouse golden, live API, E2E)
+- **`frontend/tests/`:** `12` collected
 - **Copilot Evaluation Harness:** `44 / 44 scored passed (100.0%, offline reference cache; 8 open_data questions require an LLM)`
 
 ---
