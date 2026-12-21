@@ -12,6 +12,7 @@ Follows Master Plan Section 21.2:
 
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -63,14 +64,18 @@ def collect_evidence_numbers(rows: List[Dict[str, Any]]) -> Set[float]:
     for r in rows:
         if isinstance(r, dict):
             for v in r.values():
-                if isinstance(v, (int, float)):
+                if isinstance(v, bool):
+                    continue
+                if isinstance(v, (int, float, Decimal)):
                     raw_nums.append(float(v))
                 elif isinstance(v, str):
                     for num in extract_numbers_from_text(v):
                         raw_nums.append(num)
         elif isinstance(r, (list, tuple)):
             for v in r:
-                if isinstance(v, (int, float)):
+                if isinstance(v, bool):
+                    continue
+                if isinstance(v, (int, float, Decimal)):
                     raw_nums.append(float(v))
 
     evidence_nums: Set[float] = set()

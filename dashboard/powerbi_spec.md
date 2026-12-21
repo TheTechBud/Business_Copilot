@@ -75,7 +75,7 @@ Add this note: "Scores rank loans; they are not probabilities and do not prove c
 **Page 4: Recommendations.** Cards: Loan Amount in Trouble, Loan Amount in Trouble %, Running High-Risk Loan Amount.
 Bar: Loan Amount in Trouble by region (Fact; remember north Bohemia has 1 trouble loan out of 61, so avoid conclusions).
 Table: running loans in the high band sorted by score (Recommendation: review these first). Three text boxes of
-investigation areas, each tagged Fact / Model score / Recommendation. Mention the limits from `docs/ml_methodology.md`.
+investigation areas, each tagged Fact / Model score / Recommendation. Mention the limits from `README.md` and `reports/ml/metrics.json` (detailed notes kept locally in git-ignored `Dont_upload/docs/`).
 
 ## 5. Done when
 

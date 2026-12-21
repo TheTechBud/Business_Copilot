@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install ruff pytest
-          pip install -r requirements.txt
+          pip install -r requirements.lock.txt
 
       - name: Run ruff linter (blocking)
         run: |
@@ -83,7 +83,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.lock.txt
 
       - name: Generate synthetic mini Berka fixture
         run: |
@@ -98,8 +98,8 @@ jobs:
           PGPASSWORD: ci_throwaway_password
         run: |
           # 1. Create raw and etl_audit schemas
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/01_create_raw_schema.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/00_create_etl_audit.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/01_create_raw_schema.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/00_create_etl_audit.sql
           
           # 2. Run Python loader against the synthetic fixture, then verify double --incremental idempotency
           python src/load_raw_data.py
@@ -107,9 +107,9 @@ jobs:
           python src/load_raw_data.py --incremental
           
           # 3. Create staging and analytics transformations
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/04_create_staging.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/06_create_analytics.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/09_create_ml_schema.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/04_create_staging.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/06_create_analytics.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/09_create_ml_schema.sql
 
       - name: Run mechanics & structural validation tests
         env:
@@ -121,7 +121,7 @@ jobs:
           RUN_MECHANICS_DB_TESTS: "1"
           PYTHONPATH: src:backend:copilot
         run: |
-          python -m pytest tests/test_pipeline_mechanics.py -v
+          python -m pytest tests/test_pipeline_mechanics.py tests/test_pipeline_invariants.py tests/test_incremental_behaviour.py -v
 
   # --------------------------------------------------------------------------
   # Stage 4: Security Audit & Secret Detection
@@ -142,7 +142,7 @@ jobs:
       - name: Dependency vulnerability scan (pip-audit)
         run: |
           python -m pip install --upgrade pip pip-audit
-          pip-audit -r requirements.txt || true
+          pip-audit -r requirements.lock.txt
 
       - name: Secret leak detection check
         run: |
@@ -236,12 +236,12 @@ jobs:
           PGPASSWORD: ci_throwaway_password
         run: |
           python tests/fixtures/make_mini_berka.py --out-dir Data/raw
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/01_create_raw_schema.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/00_create_etl_audit.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/01_create_raw_schema.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/00_create_etl_audit.sql
           python src/load_raw_data.py
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/04_create_staging.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/06_create_analytics.sql
-          PGPASSWORD=ci_throwaway_password psql -h localhost -U postgres -d business_analytics_copilot -f sql/09_create_ml_schema.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/04_create_staging.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/06_create_analytics.sql
+          PGPASSWORD=ci_throwaway_password psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d business_analytics_copilot -f sql/09_create_ml_schema.sql
 
       - name: Start FastAPI & Streamlit and run Selenium smoke test
         env:

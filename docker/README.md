@@ -100,7 +100,7 @@ Copy the example environment configuration:
 ```bash
 cp .env.example .env
 ```
-Ensure `PGPASSWORD=root` (or your chosen container database password).
+Ensure `PGPASSWORD=<your-password>` (your chosen container database password).
 
 ### Step 3: Build & Start Containers
 ```bash

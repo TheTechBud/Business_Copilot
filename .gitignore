@@ -47,8 +47,9 @@ logs/
 Thumbs.db
 .DS_Store
 
-# Docker database seed dumps (not committed)
-docker/db/seed/
+# Docker database seed dumps (real dumps never committed; synthetic demo_seed.sql is allowed)
+docker/db/seed/*
+!docker/db/seed/demo_seed.sql
 *.dump
 *.sql.gz
 

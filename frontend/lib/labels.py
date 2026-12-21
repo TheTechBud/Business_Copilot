@@ -9,6 +9,8 @@ Every number displayed in the frontend must be tagged with one of:
 Standard limit note is shown on every page.
 """
 
+import os
+
 import streamlit as st
 
 # ── Colour tokens (Streamlit-compatible HTML) ────────────────────────────────
@@ -56,8 +58,24 @@ def recommendation_badge(label: str = "Recommendation") -> str:
     )
 
 
+def is_demo_data() -> bool:
+    """Return True when the UI is configured to label synthetic demo data."""
+    return os.getenv("DEMO_DATA", "").strip().lower() in {"1", "true", "yes"}
+
+
+def show_demo_banner() -> None:
+    """Display a prominent warning banner when running against synthetic demo data."""
+    if is_demo_data():
+        st.warning(
+            "**DEMO DATA (synthetic):** Running on the tiny synthetic mini-Berka fixture "
+            "(20 accounts, 6 loans, 340 transactions) — not the full real Berka dataset.",
+            icon="🧪",
+        )
+
+
 def show_limit_note() -> None:
     """Render the standard data-coverage disclaimer as an info callout."""
+    show_demo_banner()
     st.info(_LIMIT_NOTE, icon="ℹ️")
 
 
@@ -74,6 +92,7 @@ def show_model_disclaimer() -> None:
 
 def show_coverage_banner() -> None:
     """Small horizontal coverage banner for the top of each page."""
+    show_demo_banner()
     st.markdown(
         f"> {_LIMIT_NOTE}",
         unsafe_allow_html=False,

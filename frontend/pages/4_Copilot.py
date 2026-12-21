@@ -118,11 +118,12 @@ if st.session_state["chat_history"]:
                 continue
 
             resp = entry["response"]
-            intent  = resp.get("intent", "unknown")
-            mode    = resp.get("mode", "unknown")
-            answer  = resp.get("answer", "No answer returned.")
-            limit   = resp.get("limit_note", "")
-            rid     = resp.get("request_id", "")
+            intent      = resp.get("intent", "unknown")
+            mode        = resp.get("mode", "unknown")
+            data_source = resp.get("data_source")
+            answer      = resp.get("answer", "No answer returned.")
+            limit       = resp.get("limit_note", "")
+            rid         = resp.get("request_id", "")
 
             # Badge selection based on intent type
             if intent in ("recommend_product", "recommend_action"):
@@ -136,6 +137,10 @@ if st.session_state["chat_history"]:
                 badge_html = labels.fact_badge()
 
             st.markdown(f"{badge_html} **Intent:** `{intent}` | **Mode:** `{mode}`", unsafe_allow_html=True)
+            if data_source == "offline_cache":
+                st.warning("Showing cached reference values — database unavailable")
+            elif data_source == "error":
+                st.error("Database query failed and no cached reference values are available.")
             st.markdown(f"**🤖 Copilot:** {answer}")
 
             if limit:

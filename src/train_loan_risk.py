@@ -1,4 +1,4 @@
-"""Launcher: python src\train_loan_risk.py [--quick] [--repeats N] [--write-db]"""
+"""Launcher: python src/train_loan_risk.py [--quick] [--repeats N] [--write-db]"""
 
 from ml.train import main
 

@@ -85,6 +85,21 @@ def test_mini_berka_contains_czech_banking_quirks(tmp_path: Path):
     assert '"VYBER"' in trans_text, "Transaction fixture must include awkward VYBER type"
 
 
+def test_mini_berka_card_dates_are_valid_yymmdd(tmp_path: Path):
+    """Verifies card.asc issued timestamps contain valid 6-digit YYMMDD dates (month 01-12)."""
+    from datetime import date
+
+    generate_mini_berka(tmp_path)
+    lines = (tmp_path / "card.asc").read_text(encoding="latin-1").splitlines()[1:]
+    assert lines
+    for line in lines:
+        issued = line.split(";")[3].strip('"')
+        yymmdd, _time = issued.split(" ")
+        assert len(yymmdd) == 6, f"Expected 6-digit YYMMDD date, got {issued!r}"
+        # Raises ValueError if month is 00 or out of calendar range
+        date(1900 + int(yymmdd[:2]), int(yymmdd[2:4]), int(yymmdd[4:6]))
+
+
 # ============================================================================
 # 2. Loader Parsing & Integrity Mechanics (No DB needed)
 # ============================================================================
@@ -227,6 +242,17 @@ def test_full_pipeline_mechanics_live_db():
 
     with psycopg.connect(host=host, port=port, dbname=dbname, user=user, password=password) as conn:
         with conn.cursor() as cur:
+            # 0. Verify every expected table in staging and analytics exists
+            from build_warehouse import EXPECTED_OBJECTS
+
+            for schema, expected in EXPECTED_OBJECTS.items():
+                rows = cur.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
+                    (schema,),
+                ).fetchall()
+                found = {r[0] for r in rows}
+                assert expected <= found, f"{schema} is missing tables: {sorted(expected - found)}"
+
             # 1. Verify raw row counts match fixture
             cur.execute("SELECT COUNT(*) FROM raw.account;")
             assert cur.fetchone()[0] == 20
@@ -247,10 +273,10 @@ def test_full_pipeline_mechanics_live_db():
 
             assert raw_sum == fact_sum, f"Sum mismatch: raw={raw_sum}, analytics={fact_sum}"
 
-            # 4. Verify etl_audit watermark and idempotent incremental runs if schema exists
+            # 4. Verify etl_audit table exists and incremental runs succeeded
             cur.execute("SELECT to_regclass('etl_audit.pipeline_runs');")
-            if cur.fetchone()[0] is not None:
-                cur.execute("SELECT COUNT(*) FROM raw.trans;")
-                assert cur.fetchone()[0] == 340
-                cur.execute("SELECT COUNT(*) FROM etl_audit.pipeline_runs WHERE status = 'SUCCESS';")
-                assert cur.fetchone()[0] >= 2
+            assert cur.fetchone()[0] is not None, "etl_audit.pipeline_runs table is missing"
+            cur.execute("SELECT COUNT(*) FROM raw.trans;")
+            assert cur.fetchone()[0] == 340
+            cur.execute("SELECT COUNT(*) FROM etl_audit.pipeline_runs WHERE status = 'SUCCESS';")
+            assert cur.fetchone()[0] >= 2

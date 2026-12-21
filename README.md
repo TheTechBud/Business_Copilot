@@ -5,8 +5,8 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Production%20Ready-009688.svg)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.67-FF4B4B.svg)
-![Tests](https://img.shields.io/badge/Tests-229%20Passing%20(100%25)-brightgreen.svg)
-![Copilot Eval](https://img.shields.io/badge/Copilot%20Eval-44%2F44%20(100%25)-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-241%20Collected-brightgreen.svg)
+![Copilot Eval](https://img.shields.io/badge/Copilot%20Eval-44%2F44%20(Scored%2C%20Offline%20Cache)-brightgreen.svg)
 
 An enterprise-grade, end-to-end banking analytics platform, machine learning credit risk engine, and guarded natural-language GenAI Copilot built on a verified Czech retail banking warehouse (1993–1998, 1.05M transactions).
 
@@ -25,7 +25,7 @@ flowchart TD
     subgraph Service_Layer ["2. Application & Guardrail Layer"]
         Star & ML_Schema -->|Read-Only Connection Pool| API["FastAPI REST Backend\n(Uniform envelopes, X-Request-ID)"]
         API --> Engine["Copilot Engine\n(Intent Router & Canonical SQL)"]
-        Engine --> Validator["AST SQL Validator\n(sqlglot allow-list parser)"]
+        Engine --> Validator["SQL Validator\n(validate_sql allow-list)"]
         Engine --> Grounding["Numerical Grounding\n(Extracts & validates evidence)"]
         Ollama["Local LLM (Ollama)\n(Optional Mistral/Qwen enrichment)"] -.-> Engine
     end
@@ -40,19 +40,19 @@ flowchart TD
 
 ## Key Measured Results
 
-All metrics are deterministically verified by 69 warehouse quality checks, out-of-time model testing, and 229 automated pytest suites.
+All metrics are deterministically verified by 69 warehouse quality checks, out-of-time model testing, and 241 collected pytest tests (`229` in `tests/` + `12` in `frontend/tests/`).
 
 | Metric / Check | Value | Verification Source |
 |---|---:|---|
 | **Raw & Warehouse Transactions** | 1,056,320 rows | `sql/02_verify_raw_load.sql` |
 | **All-Time Active Accounts** | 4,500 accounts | `analytics.dim_account` |
-| **Total Loan Volume Issued** | 102,896,160.00 CZK | `analytics.fact_loans` |
+| **Total Loan Volume Issued** | 103,261,740.00 CZK | `analytics.fact_loans` |
 | **Trouble Loan Rate (Delinquent/Default)** | 11.1% (76 / 682 loans) | Wilson 95% CI: [9.0%, 13.7%] |
 | **Loan Trouble Predictor (Random Forest)** | **AUROC 0.887 ± 0.048** | 5-fold CV (5 repeats), 22 leakage-safe features |
 | **Out-of-Time Generalisation** | **AUROC 0.907** | Pre-1997 Train $\to$ 1997–1998 Test |
 | **Top Quintile Risk Review Rule** | **3.63× Lift** | Flagging top 20% identifies 72.4% of trouble loans |
 | **RFM Customer Segmentation Parity** | **100.0% Match** | 0 mismatches across 4,500 accounts between SQL & Pandas |
-| **GenAI Copilot Evaluation Suite** | **44 / 44 (100.0%) Passing** | 52-question benchmark (`copilot/eval/run_eval.py`) |
+| **GenAI Copilot Evaluation Suite** | **44 / 44 (100.0%) Passing** | 44 scored questions (52 in the bank; 8 open-data questions require an LLM; offline cache) |
 | **Warehouse Footprint (`analytics` + `ml`)** | **149.90 MB (0.1464 GB)** | Measured via PostgreSQL `pg_total_relation_size` |
 
 ---
@@ -75,8 +75,9 @@ All metrics are deterministically verified by 69 warehouse quality checks, out-o
 
 ### 4. Guarded GenAI Copilot
 - **Zero Hallucination Architecture:** The language model never supplies numbers. Figures are extracted exclusively from deterministic canonical SQL queries.
-- **AST SQL Validator (`copilot/validator.py`):** Abstract Syntax Tree parser verifying queries are single `SELECT` statements restricted to an allowlist of 8 tables and functions.
-- **Numerical Grounding Check (`copilot/grounding.py`):** Automated response scanner verifying that every number and percentage matches database evidence before transmission.
+- **SQL Allow-List Validator (`copilot/validator.py`):** Regex-based runtime validator called by `copilot/engine.py` before executing every canonical query, enforcing a single `SELECT`, allowed tables/functions, and `LIMIT` bounds.
+- **Explicit Evidence Source (`data_source`):** Responses declare `"live"`, `"offline_cache"`, `"error"`, or `None` so database outages never masquerade as live answers; legitimate zero-row results are never replaced with cached figures.
+- **Numerical Grounding Check (`copilot/grounding.py`):** Automated response scanner verifying that every number (including `Decimal` values from PostgreSQL) matches evidence before transmission.
 - **Causal Language Filter:** Rejects unsubstantiated causal claims ("because", "caused by") in descriptive historical data.
 
 ### 5. Streamlit Analytics Frontend
@@ -107,7 +108,7 @@ All metrics are deterministically verified by 69 warehouse quality checks, out-o
 
 3. **Install dependencies:**
    ```bash
-   python -m pip install -r requirements.txt
+   python -m pip install -r requirements.lock.txt   # pinned versions (matches CI)
    ```
 
 4. **Configure environment:**
@@ -122,7 +123,7 @@ All metrics are deterministically verified by 69 warehouse quality checks, out-o
    python src/load_raw_data.py
    python src/build_warehouse.py --rebuild --yes
    python src/create_db_roles.py
-   python src/train_loan_risk.py
+   python src/train_loan_risk.py --write-db
    python src/build_segments.py --write-db
    ```
 
@@ -140,18 +141,22 @@ All metrics are deterministically verified by 69 warehouse quality checks, out-o
 
 ---
 
-### Option B: Docker Compose (Recommended for Reviewers)
+### Option B: Docker Compose (Fresh-Clone Demo)
 
-1. **Export the seed dump from your local warehouse:**
-   ```powershell
-   python docker/export_seed.py
-   ```
-   *Generates `docker/db/seed/analytics_ml_seed.sql` (76.5 MB, git-ignored).*
+From a fresh clone (no real Berka files required), Docker automatically falls back to the tiny committed **synthetic** seed dump (`docker/db/seed/demo_seed.sql`, 170 KB — 20 accounts, 6 loans, 340 transactions) and shows a clear **DEMO DATA (synthetic)** banner when `DEMO_DATA=1`:
 
-2. **Launch the multi-container stack:**
-   ```bash
-   docker compose up --build
-   ```
+```bash
+cp .env.example .env
+# Set PGPASSWORD, API_DB_PASSWORD, COPILOT_DB_PASSWORD, BI_DB_PASSWORD in .env
+DEMO_DATA=1 docker compose up --build
+```
+*(Or regenerate the synthetic seed and launch with `make demo`.)*
+
+If you have the full local Berka warehouse, export the real seed dump instead (git-ignored; automatically takes precedence over `demo_seed.sql`):
+```powershell
+python docker/export_seed.py   # generates docker/db/seed/analytics_ml_seed.sql
+docker compose up --build
+```
 
 3. **Access Services:**
    * **Streamlit Dashboard:** [http://localhost:8501](http://localhost:8501)
@@ -198,27 +203,36 @@ Business_Copilot/
 │   ├── frontend.Dockerfile      # Streamlit container (non-root appuser)
 │   ├── export_seed.py           # Automated schema seed dumper
 │   └── db/init/                 # PostgreSQL auto-init & role creation scripts
+├── databricks/                  # PySpark Medallion parity pipeline
+├── docs/                        # Architecture, Terraform, K8s, runbook & evidence docs
+├── infra/                       # Terraform IaC modules & least-privilege IAM policies
+├── k8s/                         # Kustomize Kubernetes manifests
+├── reports/                     # Generated eval, ML, and statistical reports
 ├── sql/                         # Database Schema Migrations & KPIs
-│   ├── 01_create_raw_schema.sql ... 10_create_account_segments.sql
+│   ├── 00_create_etl_audit.sql ... 10_create_account_segments.sql
 ├── src/                         # Pipeline & Machine Learning Source
-│   ├── load_raw_data.py         # Streaming PostgreSQL COPY bulk loader
+│   ├── load_raw_data.py         # Streaming COPY loader + audited incremental upsert
 │   ├── build_warehouse.py       # Warehouse orchestrator with automatic rollback
 │   ├── warehouse_checks.py      # 69 regression & golden-value checks
 │   ├── run_statistics.py        # Non-parametric hypothesis testing suite
 │   ├── train_loan_risk.py       # Leakage-safe Random Forest risk classifier
 │   ├── build_segments.py        # RFM customer segmentation pipeline
 │   └── create_db_roles.py       # Least-privilege role provisioning
-├── tests/                       # Automated Test Suite (229 tests, 100% passing)
+├── tests/                       # Automated Test Suite (229 tests; + 12 frontend = 241)
 │   ├── fixtures/                # Synthetic mini-Berka generator (make_mini_berka.py)
-│   ├── test_pipeline_mechanics.py # Structural pipeline tests for CI without raw data
+│   ├── test_pipeline_mechanics.py   # Structural pipeline tests for CI without raw data
+│   ├── test_pipeline_invariants.py  # Dataset-independent warehouse invariants
+│   ├── test_incremental_behaviour.py # Live DB audit, lookback, CDC & dim_date tests
 │   ├── test_api_*.py            # Unit, security, contract, and live integration tests
-│   ├── test_copilot.py          # Intent routing, grounding, and AST validator tests
+│   ├── test_copilot.py          # Intent routing, grounding, and fallback honesty tests
 │   └── test_warehouse.py        # Automated warehouse golden check tests
 ├── .github/                     # Continuous Integration & Automation
-│   ├── workflows/ci.yml         # 5-stage GitHub Actions CI workflow
+│   ├── workflows/ci.yml         # 7-job (Stages 1–8) GitHub Actions CI workflow
+│   ├── workflows/deploy.yml     # OIDC ECR/SSM deployment workflow
 │   └── dependabot.yml           # Automated dependency updates
 ├── docker-compose.yml           # Multi-service stack definition
-├── requirements.txt             # Locked project dependencies
+├── requirements.txt             # Unpinned top-level dev dependencies
+├── requirements.lock.txt        # Pinned lockfile used by CI & reproducible installs
 └── README.md
 ```
 
@@ -233,20 +247,17 @@ The test suite covers unit tests, security injection tests, pipeline mechanics, 
 pytest -v --ignore=tests/test_api_live_integration.py --ignore=tests/test_warehouse.py
 
 # Run complete test suite against local database:
-$env:PGPASSWORD = "root"
+$env:PGPASSWORD = "<your-password>"
 pytest -v
 
-# Run Copilot 52-question evaluation benchmark:
+# Run Copilot evaluation benchmark (44 scored questions; 52 in bank):
 python -m copilot.eval
 ```
 
-**Results:**
-- **Unit & Security Tests:** `120 passed`
-- **Frontend Client Tests:** `11 passed`
-- **Warehouse Golden Checks:** `69 passed`
-- **Live API Integration Tests:** `8 passed`
-- **Mechanics Tests:** `8 passed`
-- **Copilot Evaluation Harness:** `44 / 44 passed (100.0%)`
+**Test Collection:**
+- **`tests/`:** `229` collected (unit, security, contract, mechanics, invariants, incremental, warehouse golden, live API, E2E)
+- **`frontend/tests/`:** `12` collected
+- **Copilot Evaluation Harness:** `44 / 44 scored passed (100.0%, offline reference cache; 8 open_data questions require an LLM)`
 
 ---
 
@@ -256,6 +267,9 @@ python -m copilot.eval
 2. **No Intraday Timestamps:** Transactions on the same calendar day lack time-of-day timestamps. The intra-day sequence cannot be reconstructed with certainty; therefore, the API does not claim to report a definitive "closing balance" after specific mid-day events.
 3. **Fee Income Proxy:** Because core banking tables do not include a unified P&L revenue column, bank earnings are modeled through a fee income proxy (statement maintenance fees plus penalty interest).
 4. **Delinquency Risk, Not Probability:** Loan risk scores are relative vulnerability rankings, not calibrated default probabilities or guarantees of credit default.
+5. **Incremental Loader Scope:** `python src/load_raw_data.py --incremental` inserts new rows and applies updates (`ON CONFLICT DO UPDATE ... IS DISTINCT FROM`), but **does not detect deletes** in source files; run `--reload` to reconcile deletions.
+6. **Lookback Window for Late Arrivals:** `--incremental` re-reads a configurable window before the watermark (`--lookback-days`, default `7`). Transactions arriving later than that window require `--reload` (or a larger `--lookback-days`).
+7. **`YYMMDD` / 1900s Century Assumption:** Raw integer dates and `staging.yymmdd_to_date` assume century `1900` (`930101` → `1993-01-01`). Years ≥ 2000 would compare as smaller than 1999 in the integer watermark and decode into the 1900s without changing the raw date format.
 
 ---
 

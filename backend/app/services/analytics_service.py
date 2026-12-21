@@ -55,7 +55,7 @@ def get_summary(conn: Connection, year: Optional[int] = None, region: Optional[s
         SELECT COUNT(*) AS accounts_open
         FROM analytics.dim_account a
         JOIN analytics.dim_district dd ON dd.district_id = a.district_id
-        WHERE a.opened_date <= make_date(COALESCE(CAST(:year AS INTEGER), 1998), 12, 31)
+        WHERE (CAST(:year AS INTEGER) IS NULL OR a.opened_date <= make_date(CAST(:year AS INTEGER), 12, 31))
           AND (CAST(:region AS TEXT) IS NULL OR dd.region = CAST(:region AS TEXT));
     """)
 

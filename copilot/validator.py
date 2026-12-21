@@ -148,12 +148,17 @@ def validate_sql(raw_sql: str, max_rows: int = 200) -> str:
     if join_count > 6:
         raise SqlRejected("too_complex", f"Query exceeds maximum permitted joins (found {join_count}, max 6).")
 
-    # 10. Row limit rewrite
-    limit_match = re.search(r"\blimit\s+(\d+)", sql_stmt, re.IGNORECASE)
+    # 10. Row limit rewrite (recognize both numeric literals and named bind params like :top_n)
+    limit_match = re.search(
+        r"\blimit\s+(?:(\d+)|(:[a-zA-Z_][a-zA-Z0-9_]*))",
+        sql_stmt,
+        re.IGNORECASE,
+    )
     if limit_match:
-        requested_limit = int(limit_match.group(1))
-        if requested_limit > max_rows:
-            sql_stmt = re.sub(r"\blimit\s+\d+", f"LIMIT {max_rows}", sql_stmt, flags=re.IGNORECASE)
+        if limit_match.group(1) is not None:
+            requested_limit = int(limit_match.group(1))
+            if requested_limit > max_rows:
+                sql_stmt = re.sub(r"\blimit\s+\d+", f"LIMIT {max_rows}", sql_stmt, flags=re.IGNORECASE)
     else:
         sql_stmt = f"{sql_stmt} LIMIT {max_rows}"
 

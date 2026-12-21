@@ -16,7 +16,13 @@ import pandas as pd
 import psycopg
 import pytest
 
-from etl_utils import configure_etl_logging, filter_incremental_rows, retry_on_transient
+from etl_utils import (
+    configure_etl_logging,
+    date_to_yymmdd,
+    filter_incremental_rows,
+    retry_on_transient,
+    yymmdd_to_date,
+)
 from export_bronze_parquet import export_all_bronze_parquet
 from tests.fixtures.make_mini_berka import generate_mini_berka
 
@@ -114,6 +120,33 @@ def test_filter_incremental_rows_respects_strict_watermark():
     rerun_kept, wm3 = filter_incremental_rows(rows, date_col_idx=1, watermark=980101)
     assert rerun_kept == []
     assert wm3 == 980101
+
+
+def test_yymmdd_helpers_and_lookback_window():
+    from datetime import date
+
+    assert yymmdd_to_date(981223) == date(1998, 12, 23)
+    assert date_to_yymmdd(date(1998, 12, 16)) == 981216
+    assert date_to_yymmdd(date(1992, 12, 25)) == 921225
+
+    rows = [
+        [1, 980601, "10.00"],  # far too old
+        [2, 981215, "20.00"],  # 8 days before watermark (outside 7-day window)
+        [3, 981216, "30.00"],  # exactly 7 days before watermark (included)
+        [4, 981220, "40.00"],  # 3 days late (included)
+        [5, 981224, "50.00"],  # newer (included, advances watermark)
+    ]
+    kept, new_wm = filter_incremental_rows(rows, date_col_idx=1, watermark=981223, lookback_days=7)
+    assert [r[0] for r in kept] == [3, 4, 5]
+    assert new_wm == 981224
+
+    # Watermark never regresses when only late rows arrive
+    late_only, wm_same = filter_incremental_rows([[6, 981220, "60.00"]], date_col_idx=1, watermark=981223, lookback_days=7)
+    assert [r[0] for r in late_only] == [6]
+    assert wm_same == 981223
+
+    with pytest.raises(ValueError, match="lookback_days"):
+        filter_incremental_rows(rows, date_col_idx=1, watermark=981223, lookback_days=-1)
 
 
 def test_export_bronze_parquet_partitions_and_preserves_counts(tmp_path: Path):

@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Sequence, TypeVar
 
 import psycopg
@@ -119,16 +119,46 @@ def connect_with_retry(
     )
 
 
+def yymmdd_to_date(value: int) -> date:
+    """Convert an integer YYMMDD date (1900s century assumption, matching staging.yymmdd_to_date) to date."""
+    return date(1900 + value // 10000, (value // 100) % 100, value % 100)
+
+
+def date_to_yymmdd(d: date) -> int:
+    """Convert a 19xx date back to its integer YYMMDD representation."""
+    return (d.year - 1900) * 10000 + d.month * 100 + d.day
+
+
+def compute_incremental_cutoff(watermark: int | None, lookback_days: int = 0) -> int | None:
+    """
+    Return the inclusive lower-bound YYMMDD watermark when `lookback_days > 0`, else None.
+
+    When `lookback_days == 0`, callers use strict `row_wm > watermark`.
+    """
+    if lookback_days < 0:
+        raise ValueError("lookback_days must be >= 0")
+    if watermark is None or lookback_days == 0:
+        return None
+    return date_to_yymmdd(yymmdd_to_date(watermark) - timedelta(days=lookback_days))
+
+
 def filter_incremental_rows(
     rows: Iterable[Sequence[Any]],
     date_col_idx: int,
     watermark: int | None,
+    lookback_days: int = 0,
 ) -> tuple[list[list[Any]], int | None]:
     """
-    Filter rows strictly newer than `watermark` (`row_date > watermark`).
+    Filter rows for incremental loading relative to `watermark`.
 
-    Returns `(filtered_rows, new_max_watermark)`. If `watermark` is None, all rows are kept.
+    * `lookback_days == 0` (default): strictly newer than watermark (`row_date > watermark`).
+    * `lookback_days > 0`: include late-arriving rows dated on or after
+      `watermark - lookback_days` so PK-based idempotent upserts catch late arrivals.
+
+    Returns `(filtered_rows, new_max_watermark)`. If `watermark` is None, all non-null rows are kept.
     """
+    cutoff_wm = compute_incremental_cutoff(watermark, lookback_days)
+
     kept: list[list[Any]] = []
     max_wm = watermark
     for row in rows:
@@ -137,8 +167,11 @@ def filter_incremental_rows(
         if raw_val is None:
             continue
         row_wm = int(raw_val)
-        if watermark is not None and row_wm <= watermark:
-            continue
+        if watermark is not None:
+            if lookback_days == 0 and row_wm <= watermark:
+                continue
+            if cutoff_wm is not None and row_wm < cutoff_wm:
+                continue
         kept.append(row_list)
         if max_wm is None or row_wm > max_wm:
             max_wm = row_wm

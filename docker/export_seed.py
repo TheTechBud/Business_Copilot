@@ -33,7 +33,8 @@ except ImportError:
         "user": "postgres",
     }
     def get_password():
-        return os.getenv("PGPASSWORD", "root")
+        from getpass import getpass
+        return os.environ.get("PGPASSWORD") or getpass(f"PostgreSQL password for user {DB_SETTINGS['user']}: ")
 
 
 def find_pg_dump() -> str:

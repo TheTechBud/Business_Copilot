@@ -13,7 +13,8 @@
 --     That avoids the many-to-many client<->account link inside the star. Disponents (extra users) are left out for now.
 --   * Natural keys (account_id, district_id) are kept as keys: they are small, stable integers from the source.
 --     (A bigger warehouse would add surrogate keys, mainly to track history.)
---   * dim_date is generated, not loaded: it makes "by month / quarter / weekday" a simple join.
+--   * dim_date is generated from the data (whole calendar years spanning trans and loan dates), not hard-coded,
+--     so post-1998 incremental loads reach analytics without FK failures (original 1993-1998 data still yields 2,191 rows).
 --   * Rebuildable: this script only drops the analytics schema; raw and staging are untouched.
 
 DROP SCHEMA IF EXISTS analytics CASCADE;
@@ -37,9 +38,15 @@ CREATE TABLE analytics.dim_date (
 );
 
 -- Month/day names come from arrays, not to_char(), so the result does not depend on the computer's language.
+-- Whole calendar years spanning staging.trans and staging.loan (preserves 2,191 rows for 1993-1998).
 INSERT INTO analytics.dim_date
     (date_key, full_date, year, quarter, month, month_name, year_month,
      day_of_month, day_of_week, day_name, is_weekend, is_month_end)
+WITH bounds AS (
+    SELECT LEAST(MIN(t.trans_date),    (SELECT MIN(loan_date) FROM staging.loan)) AS lo,
+           GREATEST(MAX(t.trans_date), (SELECT MAX(loan_date) FROM staging.loan)) AS hi
+    FROM staging.trans t
+)
 SELECT to_char(g.d, 'YYYYMMDD')::INTEGER,
        g.d::date,
        EXTRACT(YEAR    FROM g.d)::SMALLINT,
@@ -53,7 +60,10 @@ SELECT to_char(g.d, 'YYYYMMDD')::INTEGER,
        (ARRAY['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'])[EXTRACT(ISODOW FROM g.d)::INTEGER],
        EXTRACT(ISODOW FROM g.d) IN (6, 7),
        EXTRACT(DAY FROM g.d + INTERVAL '1 day') = 1     -- tomorrow is the 1st  =>  today is month end
-FROM generate_series('1993-01-01'::timestamp, '1998-12-31'::timestamp, INTERVAL '1 day') AS g(d);
+FROM bounds,
+     generate_series(date_trunc('year', lo::timestamp),
+                     date_trunc('year', hi::timestamp) + INTERVAL '1 year' - INTERVAL '1 day',
+                     INTERVAL '1 day') AS g(d);
 
 
 -- ------------------------------------------------------------- dim_district

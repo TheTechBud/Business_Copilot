@@ -15,6 +15,7 @@ Follows Master Plan Section 20.2:
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -25,75 +26,106 @@ from copilot.retrieval import retrieve_definitions
 from copilot.composer import compose_deterministic_answer, COVERAGE_CAVEAT
 from copilot.grounding import verify_grounding
 from copilot.llm import check_ollama_status, llm_classify_intent
+from copilot.validator import SqlRejected, validate_sql
+
+logger = logging.getLogger("copilot.engine")
 
 
-# Canonical queries mapped to intents
+# Canonical queries mapped to intents (aligned with sql/06_create_analytics.sql and ml schema)
 CANONICAL_QUERIES = {
     "I1_business_summary_all": (
-        "SELECT 715797 AS customer_transactions, "
-        "197151288.70 AS net_flow, "
-        "2724081.50 AS fee_income, "
-        "682 AS total_loans, "
-        "76 AS trouble_loans;"
+        "SELECT "
+        "COUNT(*) FILTER (WHERE NOT c.is_bank_generated) AS customer_transactions, "
+        "ROUND(COALESCE(SUM(t.signed_amount), 0), 2) AS net_flow, "
+        "ROUND(COALESCE(SUM(t.amount) FILTER (WHERE t.txn_category IN ('statement_fee', 'penalty_interest')), 0), 2) AS fee_income, "
+        "(SELECT COUNT(*) FROM analytics.fact_loans) AS total_loans, "
+        "(SELECT COUNT(*) FROM analytics.fact_loans WHERE status_code IN ('B', 'D')) AS trouble_loans "
+        "FROM analytics.fact_transactions t "
+        "JOIN analytics.dim_txn_category c ON t.txn_category = c.txn_category;"
     ),
     "I1_business_summary_year": (
-        "SELECT 4492 AS active_accounts, "
-        "COUNT(*) AS tx_count, "
-        "48.9 AS txns_per_active, "
-        "ROUND(SUM(CASE WHEN t.type = 'credit' THEN t.amount ELSE -t.amount END), 2) AS net_flow, "
-        "842820.40 AS fee_income "
+        "SELECT "
+        "COUNT(DISTINCT t.account_id) FILTER (WHERE NOT c.is_bank_generated) AS active_accounts, "
+        "COUNT(*) FILTER (WHERE NOT c.is_bank_generated) AS tx_count, "
+        "ROUND(COUNT(*) FILTER (WHERE NOT c.is_bank_generated)::NUMERIC "
+        "/ NULLIF(COUNT(DISTINCT t.account_id) FILTER (WHERE NOT c.is_bank_generated), 0), 1) AS txns_per_active, "
+        "ROUND(COALESCE(SUM(t.signed_amount), 0), 2) AS net_flow, "
+        "ROUND(COALESCE(SUM(t.amount) FILTER (WHERE t.txn_category IN ('statement_fee', 'penalty_interest')), 0), 2) AS fee_income "
         "FROM analytics.fact_transactions t "
         "JOIN analytics.dim_date d ON t.date_key = d.date_key "
-        "JOIN analytics.dim_txn_category c ON t.category_id = c.category_id "
-        "WHERE d.year = :year AND c.is_bank_generated = FALSE;"
+        "JOIN analytics.dim_txn_category c ON t.txn_category = c.txn_category "
+        "WHERE d.year = :year;"
+    ),
+    "I2_trend": (
+        "SELECT "
+        "d.year, "
+        "COUNT(*) FILTER (WHERE NOT c.is_bank_generated) AS tx_count, "
+        "ROUND(COALESCE(SUM(t.signed_amount), 0), 2) AS net_flow "
+        "FROM analytics.fact_transactions t "
+        "JOIN analytics.dim_date d ON t.date_key = d.date_key "
+        "JOIN analytics.dim_txn_category c ON t.txn_category = c.txn_category "
+        "GROUP BY d.year "
+        "ORDER BY d.year ASC;"
+    ),
+    "I3_category_mix": (
+        "SELECT "
+        "t.txn_category, "
+        "COUNT(*) AS transactions, "
+        "ROUND(SUM(t.amount), 2) AS total_amount "
+        "FROM analytics.fact_transactions t "
+        "JOIN analytics.dim_txn_category c ON t.txn_category = c.txn_category "
+        "WHERE NOT c.is_bank_generated "
+        "GROUP BY t.txn_category "
+        "ORDER BY total_amount DESC;"
     ),
     "I6_fee_income": (
         "SELECT "
-        "SUM(CASE WHEN c.category_name = 'statement_fee' THEN t.amount ELSE 0 END) AS statement_fees, "
-        "SUM(CASE WHEN c.category_name = 'penalty_interest' THEN t.amount ELSE 0 END) AS penalty_interest, "
-        "SUM(t.amount) AS fee_income "
+        "COALESCE(SUM(t.amount) FILTER (WHERE c.txn_category = 'statement_fee'), 0) AS statement_fees, "
+        "COALESCE(SUM(t.amount) FILTER (WHERE c.txn_category = 'penalty_interest'), 0) AS penalty_interest, "
+        "COALESCE(SUM(t.amount), 0) AS fee_income "
         "FROM analytics.fact_transactions t "
         "JOIN analytics.dim_date d ON t.date_key = d.date_key "
-        "JOIN analytics.dim_txn_category c ON t.category_id = c.category_id "
-        "WHERE d.year = :year AND c.category_name IN ('statement_fee', 'penalty_interest');"
+        "JOIN analytics.dim_txn_category c ON t.txn_category = c.txn_category "
+        "WHERE d.year = :year AND c.txn_category IN ('statement_fee', 'penalty_interest');"
     ),
     "I7_loan_overview": (
         "SELECT "
         "COUNT(*) AS total_loans, "
-        "COUNT(CASE WHEN l.status_code IN ('B', 'D') THEN 1 END) AS trouble_loans "
+        "COUNT(*) FILTER (WHERE l.status_code IN ('B', 'D')) AS trouble_loans "
         "FROM analytics.fact_loans l;"
     ),
     "I4_regions": (
         "SELECT "
-        "a.region, "
+        "dd.region, "
         "COUNT(DISTINCT a.account_id) AS accounts, "
-        "ROUND(SUM(CASE WHEN t.type = 'credit' THEN t.amount ELSE -t.amount END), 0) AS net_flow "
+        "ROUND(COALESCE(SUM(t.signed_amount), 0), 0) AS net_flow "
         "FROM analytics.dim_account a "
+        "JOIN analytics.dim_district dd ON dd.district_id = a.district_id "
         "LEFT JOIN analytics.fact_transactions t ON a.account_id = t.account_id "
-        "GROUP BY a.region "
+        "GROUP BY dd.region "
         "ORDER BY accounts DESC;"
     ),
     "I5_accounts": (
         "SELECT COUNT(DISTINCT a.account_id) AS account_count "
         "FROM analytics.dim_account a "
-        "JOIN analytics.dim_date d ON a.create_date_key = d.date_key "
-        "WHERE d.year <= :year;"
+        "WHERE to_char(a.opened_date, 'YYYY')::INTEGER <= :year;"
     ),
     "I8_loan_trouble_by_region": (
         "SELECT "
-        "a.region, "
+        "dd.region, "
         "COUNT(l.loan_id) AS total_loans, "
-        "COUNT(CASE WHEN l.status_code IN ('B', 'D') THEN 1 END) AS trouble_loans "
+        "COUNT(*) FILTER (WHERE l.status_code IN ('B', 'D')) AS trouble_loans "
         "FROM analytics.fact_loans l "
         "JOIN analytics.dim_account a ON l.account_id = a.account_id "
-        "GROUP BY a.region "
+        "JOIN analytics.dim_district dd ON dd.district_id = a.district_id "
+        "GROUP BY dd.region "
         "ORDER BY trouble_loans DESC;"
     ),
     "I9_highest_risk_loans": (
         "SELECT "
         "l.loan_id, "
         "l.account_id, "
-        "l.amount, "
+        "l.loan_amount, "
         "r.risk_score, "
         "r.risk_rank, "
         "r.risk_band "
@@ -107,7 +139,7 @@ CANONICAL_QUERIES = {
         "SELECT "
         "l.loan_id, "
         "l.account_id, "
-        "l.amount, "
+        "l.loan_amount, "
         "(l.status_code IN ('B', 'D')) AS is_trouble, "
         "r.risk_score, "
         "r.risk_rank, "
@@ -117,11 +149,22 @@ CANONICAL_QUERIES = {
         "LEFT JOIN ml.loan_risk_scores r ON l.loan_id = r.loan_id "
         "WHERE l.loan_id = :loan_id;"
     ),
+    "I11_account_lookup": (
+        "SELECT "
+        "a.account_id, "
+        "dd.region, "
+        "dd.district_name, "
+        "a.opened_date, "
+        "a.statement_frequency "
+        "FROM analytics.dim_account a "
+        "JOIN analytics.dim_district dd ON dd.district_id = a.district_id "
+        "WHERE a.account_id = :account_id;"
+    ),
     "I12_segments": (
         "SELECT "
         "segment, "
         "COUNT(*) AS accounts, "
-        "ROUND(COUNT(*)::NUMERIC / 4500.0 * 100.0, 1) AS share_pct "
+        "ROUND(COUNT(*)::NUMERIC / NULLIF(SUM(COUNT(*)) OVER (), 0) * 100.0, 1) AS share_pct "
         "FROM ml.account_segments "
         "GROUP BY segment "
         "ORDER BY accounts DESC;"
@@ -163,10 +206,32 @@ GOLDEN_OFFLINE_CACHE: Dict[str, List[Dict[str, Any]]] = {
         "fee_income": 750537.20
     }],
     "I6_fee_income_1998": [{
-        "statement_fees": 835322.00,
-        "penalty_interest": 7498.40,
+        # Matches src/warehouse_checks.py K4: 1998:815694.40:27126.00 (sum = 842820.40)
+        "statement_fees": 815694.40,
+        "penalty_interest": 27126.00,
         "fee_income": 842820.40
     }],
+    "I2_trend": [
+        # Matches src/warehouse_checks.py K1 yearly customer transactions
+        {"year": 1993, "tx_count": 19209},
+        {"year": 1994, "tx_count": 61794},
+        {"year": 1995, "tx_count": 90155},
+        {"year": 1996, "tx_count": 133052},
+        {"year": 1997, "tx_count": 192063},
+        {"year": 1998, "tx_count": 219524},
+    ],
+    "I3_category_mix": [
+        # Matches src/warehouse_checks.py K2 customer-initiated category totals
+        {"txn_category": "cash_deposit", "total_amount": 2418521782.00},
+        {"txn_category": "cash_withdrawal", "total_amount": 2314362168.00},
+        {"txn_category": "transfer_in", "total_amount": 614007835.00},
+        {"txn_category": "household_payment", "total_amount": 498506416.00},
+        {"txn_category": "pension_credit", "total_amount": 167472118.00},
+        {"txn_category": "transfer_out", "total_amount": 117130574.00},
+        {"txn_category": "loan_payment", "total_amount": 55252303.30},
+        {"txn_category": "insurance_payment", "total_amount": 24175193.00},
+        {"txn_category": "card_withdrawal", "total_amount": 18170400.00},
+    ],
     "I7_loan_overview": [{
         "total_loans": 682,
         "trouble_loans": 76
@@ -248,6 +313,7 @@ def execute_copilot_query(
     rows: List[Dict[str, Any]] = []
     doc_sources: List[Dict[str, Any]] = []
     executed_sql: Optional[str] = None
+    data_source: Optional[str] = None
 
     # 2. Handle Refusal or Educational Explanation
     if route.is_refusal or intent == "I15_out_of_scope":
@@ -261,6 +327,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": answer_obj.kind,
@@ -282,6 +349,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": "clarification",
@@ -304,6 +372,7 @@ def execute_copilot_query(
             "question": question,
             "intent": intent,
             "mode": active_mode,
+            "data_source": None,
             "sql_query": None,
             "answer": answer_obj.summary,
             "kind": "fact",
@@ -313,7 +382,7 @@ def execute_copilot_query(
             "latency_ms": round((time.time() - t0) * 1000, 2)
         }
 
-    # 5. Handle Analytical Intents via SQL / Golden Cache
+    # 5. Handle Analytical Intents via SQL / explicit offline fallback
     query_key = intent
     if intent == "I1_business_summary":
         query_key = "I1_business_summary_year" if params.get("year") else "I1_business_summary_all"
@@ -322,15 +391,30 @@ def execute_copilot_query(
 
     if sql_template and db is not None:
         try:
-            executed_sql = sql_template
-            stmt = text(sql_template)
-            result = db.execute(stmt, params)
+            max_rows = 200
+            safe_sql = validate_sql(sql_template, max_rows=max_rows)
+            safe_params = dict(params)
+            if "top_n" in safe_params and isinstance(safe_params["top_n"], int):
+                safe_params["top_n"] = max(1, min(safe_params["top_n"], max_rows))
+            executed_sql = safe_sql
+            stmt = text(safe_sql)
+            result = db.execute(stmt, safe_params)
             rows = [dict(r._mapping) for r in result]
-        except Exception:
+            data_source = "live"
+        except SqlRejected:
+            logger.exception("canonical query rejected by SQL validator: %s", query_key)
+            executed_sql = None
             rows = []
+            data_source = "error"
+        except Exception:
+            logger.exception("canonical query failed: %s", query_key)
+            executed_sql = None
+            rows = []
+            data_source = "error"
 
-    if not rows:
-        # Cache lookup
+    # Only fall back to reference cache when the DB query failed or no DB connection was supplied.
+    # A live query that legitimately returns 0 rows must NOT be replaced with cached figures.
+    if data_source == "error" or db is None:
         yr = str(params.get("year", ""))
         candidates = [
             f"{query_key}_{yr}".rstrip("_"),
@@ -341,6 +425,7 @@ def execute_copilot_query(
         for c in candidates:
             if c in GOLDEN_OFFLINE_CACHE:
                 rows = GOLDEN_OFFLINE_CACHE[c]
+                data_source = "offline_cache"
                 break
 
     answer_obj = compose_deterministic_answer(
@@ -351,14 +436,16 @@ def execute_copilot_query(
     )
 
     # 6. Run Grounding Check on Answer Text
-    grounding_ok, grounding_err = verify_grounding(answer_obj.summary, rows)
-    if not grounding_ok:
-        answer_obj.summary = f"Summary: {len(rows)} records found in database evidence."
+    if rows:
+        grounding_ok, _grounding_err = verify_grounding(answer_obj.summary, rows)
+        if not grounding_ok:
+            answer_obj.summary = f"Summary: {len(rows)} records found in database evidence."
 
     return {
         "question": question,
         "intent": intent,
         "mode": active_mode,
+        "data_source": data_source,
         "sql_query": executed_sql,
         "answer": answer_obj.summary,
         "kind": answer_obj.kind,
