@@ -187,3 +187,35 @@ def test_1999_transaction_reaches_analytics_dim_date(mini_env: Path):
     assert max_dim_date >= "1999-01-05"
     # Whole calendar years 1993..1999: 6*365 + 1 (1996 leap) + 365 (1999) = 2556 days
     assert dim_count == 2556
+
+
+def test_incremental_streaming_chunks_and_rollback(mini_env: Path, monkeypatch: pytest.MonkeyPatch):
+    """E15: streaming in small chunks loads all rows and rolls back earlier chunks on later error."""
+    monkeypatch.setattr(load_raw_data, "INCREMENTAL_CHUNK_SIZE", 50)
+    load_raw_data.main(["--incremental"])
+
+    with _connect() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM raw.trans").fetchone()[0]
+        wm = conn.execute(
+            "SELECT last_watermark FROM etl_audit.watermarks WHERE pipeline_name = %s",
+            (load_raw_data.PIPELINE_NAME,),
+        ).fetchone()[0]
+    assert count == 340
+    assert wm == 981223
+
+    # Append 6 valid new rows + 1 corrupt row past a chunk_size=3 boundary; earlier chunk must roll back
+    monkeypatch.setattr(load_raw_data, "INCREMENTAL_CHUNK_SIZE", 3)
+    with (mini_env / "trans.asc").open("a", encoding="latin-1") as f:
+        for i in range(1, 7):
+            f.write(f'{340 + i};20;99010{i};"PRIJEM";"VKLAD";100.00;{22000 + i * 100}.00;"";;\n')
+        f.write('399;20;990107;"PRIJEM";"VKLAD";BAD_AMT;1.00;"";;\n')
+
+    with pytest.raises(ValueError, match="BAD_AMT"):
+        load_raw_data.main(["--incremental"])
+
+    with _connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM raw.trans").fetchone()[0] == 340
+        last_status = conn.execute(
+            "SELECT status FROM etl_audit.pipeline_runs ORDER BY run_id DESC LIMIT 1"
+        ).fetchone()[0]
+    assert last_status == "FAILED"

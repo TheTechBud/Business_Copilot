@@ -129,6 +129,19 @@ def date_to_yymmdd(d: date) -> int:
     return (d.year - 1900) * 10000 + d.month * 100 + d.day
 
 
+def compute_incremental_cutoff(watermark: int | None, lookback_days: int = 0) -> int | None:
+    """
+    Return the inclusive lower-bound YYMMDD watermark when `lookback_days > 0`, else None.
+
+    When `lookback_days == 0`, callers use strict `row_wm > watermark`.
+    """
+    if lookback_days < 0:
+        raise ValueError("lookback_days must be >= 0")
+    if watermark is None or lookback_days == 0:
+        return None
+    return date_to_yymmdd(yymmdd_to_date(watermark) - timedelta(days=lookback_days))
+
+
 def filter_incremental_rows(
     rows: Iterable[Sequence[Any]],
     date_col_idx: int,
@@ -144,12 +157,7 @@ def filter_incremental_rows(
 
     Returns `(filtered_rows, new_max_watermark)`. If `watermark` is None, all non-null rows are kept.
     """
-    if lookback_days < 0:
-        raise ValueError("lookback_days must be >= 0")
-
-    cutoff_wm: int | None = None
-    if watermark is not None and lookback_days > 0:
-        cutoff_wm = date_to_yymmdd(yymmdd_to_date(watermark) - timedelta(days=lookback_days))
+    cutoff_wm = compute_incremental_cutoff(watermark, lookback_days)
 
     kept: list[list[Any]] = []
     max_wm = watermark

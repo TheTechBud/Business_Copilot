@@ -32,7 +32,7 @@ import psycopg
 from psycopg import sql
 
 from db_config import DB_SETTINGS, get_password
-from etl_utils import configure_etl_logging, connect_with_retry, filter_incremental_rows
+from etl_utils import compute_incremental_cutoff, configure_etl_logging, connect_with_retry
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -44,6 +44,7 @@ DATA_DIR = PROJECT_DIR / "Data" / "raw"
 SCHEMA = "raw"
 ENCODING = "latin-1"  # never fails to decode; the Berka files are plain ASCII anyway
 PROGRESS_EVERY = 100_000
+INCREMENTAL_CHUNK_SIZE = 50_000
 NUMERIC_TYPES = {"smallint", "integer", "bigint", "numeric"}
 EXPECTED_FOREIGN_KEYS = 8
 
@@ -355,19 +356,32 @@ def load_table_incremental(
     columns: list[tuple[str, str]],
     watermark: int | None,
     lookback_days: int = 7,
+    chunk_size: int | None = None,
 ) -> dict:
     """
-    Validate and idempotently upsert rows into raw.<table> via TEMP table + ON CONFLICT DO UPDATE.
+    Stream, validate, and idempotently upsert rows into raw.<table> in bounded chunks.
 
     For `trans`, keeps rows on or after `watermark - lookback_days` (strictly `date > watermark` when 0).
     Deletes in the source are not detected by incremental mode (run `--reload` for deletes).
+    Each flush runs inside the caller's transaction so a later parse error rolls back earlier chunks.
     Counters returned:
       * `extracted`: total rows parsed from the source CSV file
       * `loaded`: rows inserted or actually updated (`IS DISTINCT FROM`)
     """
+    if chunk_size is None:
+        chunk_size = INCREMENTAL_CHUNK_SIZE
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be >= 1")
+
     db_columns = [name for name, _ in columns]
     numeric = {name for name, data_type in columns if data_type in NUMERIC_TYPES}
     started = time.time()
+    stage_name = f"_stage_{table}"
+    stage_created = False
+    extracted_count = 0
+    staged_count = 0
+    loaded_count = 0
+    new_watermark = watermark
 
     with open(path, newline="", encoding=ENCODING) as handle:
         reader = csv.reader(handle, delimiter=";", quotechar='"')
@@ -377,7 +391,39 @@ def load_table_incremental(
                 f"{path.name}: header {header} does not match table columns {db_columns}."
             )
         numeric_positions = [(i, name) for i, name in enumerate(header) if name in numeric]
-        parsed_rows: list[list] = []
+        filter_by_date = table == "trans" and "date" in header
+        date_idx = header.index("date") if filter_by_date else -1
+        cutoff_wm = compute_incremental_cutoff(watermark, lookback_days) if filter_by_date else None
+
+        copy_query = sql.SQL("COPY {} ({}) FROM STDIN").format(
+            sql.Identifier(stage_name),
+            sql.SQL(", ").join(sql.Identifier(name) for name in header),
+        )
+        insert_query = build_upsert_query(table, header, stage_name)
+        batch: list[list] = []
+
+        def _flush_batch() -> None:
+            nonlocal stage_created, loaded_count
+            if not batch:
+                return
+            if not stage_created:
+                cur.execute(
+                    sql.SQL("CREATE TEMP TABLE {} (LIKE {} ) ON COMMIT DROP").format(
+                        sql.Identifier(stage_name),
+                        table_ident(table),
+                    )
+                )
+                stage_created = True
+            else:
+                cur.execute(sql.SQL("TRUNCATE {}").format(sql.Identifier(stage_name)))
+
+            with cur.copy(copy_query) as copy:
+                for row_vals in batch:
+                    copy.write_row(row_vals)
+            cur.execute(insert_query)
+            if cur.rowcount and cur.rowcount > 0:
+                loaded_count += cur.rowcount
+            batch.clear()
 
         for row in reader:
             if len(row) != len(header):
@@ -396,44 +442,36 @@ def load_table_incremental(
                         f"{path.name} line {reader.line_num}, column {name}: "
                         f"{value!r} is not a number."
                     ) from None
-            parsed_rows.append(values)
 
-    new_watermark = watermark
-    if table == "trans" and "date" in header:
-        date_idx = header.index("date")
-        rows_to_stage, new_watermark = filter_incremental_rows(
-            parsed_rows, date_idx, watermark, lookback_days=lookback_days
-        )
-    else:
-        rows_to_stage = parsed_rows
+            extracted_count += 1
+            if filter_by_date:
+                raw_date = values[date_idx]
+                if raw_date is None:
+                    continue
+                row_wm = int(raw_date)
+                if watermark is not None:
+                    if lookback_days == 0 and row_wm <= watermark:
+                        continue
+                    if cutoff_wm is not None and row_wm < cutoff_wm:
+                        continue
+                if new_watermark is None or row_wm > new_watermark:
+                    new_watermark = row_wm
 
-    if not rows_to_stage:
+            batch.append(values)
+            staged_count += 1
+            if len(batch) >= chunk_size:
+                _flush_batch()
+
+        _flush_batch()
+
+    if staged_count == 0:
         log(f"  incremental {table}: 0 new rows (watermark={watermark})")
-        return {"extracted": len(parsed_rows), "loaded": 0, "watermark": new_watermark}
-
-    stage_name = f"_stage_{table}"
-    cur.execute(
-        sql.SQL("CREATE TEMP TABLE {} (LIKE {} ) ON COMMIT DROP").format(
-            sql.Identifier(stage_name),
-            table_ident(table),
+    else:
+        log(
+            f"  incremental {table}: extracted={extracted_count:,} staged={staged_count:,} "
+            f"loaded={loaded_count:,} in {time.time() - started:.2f}s"
         )
-    )
-    copy_query = sql.SQL("COPY {} ({}) FROM STDIN").format(
-        sql.Identifier(stage_name),
-        sql.SQL(", ").join(sql.Identifier(name) for name in header),
-    )
-    with cur.copy(copy_query) as copy:
-        for row_vals in rows_to_stage:
-            copy.write_row(row_vals)
-
-    insert_query = build_upsert_query(table, header, stage_name)
-    cur.execute(insert_query)
-    loaded_count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
-    log(
-        f"  incremental {table}: extracted={len(parsed_rows):,} staged={len(rows_to_stage):,} "
-        f"loaded={loaded_count:,} in {time.time() - started:.2f}s"
-    )
-    return {"extracted": len(parsed_rows), "loaded": loaded_count, "watermark": new_watermark}
+    return {"extracted": extracted_count, "loaded": loaded_count, "watermark": new_watermark}
 
 
 def final_report(password: str) -> None:
