@@ -50,7 +50,7 @@ variable "app_allowed_cidr" {
   description = "CIDR allowed to reach ports 8000 (API) and 8501 (Streamlit UI)."
   type        = string
   # Demo-grade default: restrict to your /32 IP or put behind an ALB/TLS proxy for production.
-  default     = "0.0.0.0/0"
+  default = "0.0.0.0/0"
 }
 
 variable "ec2_instance_type" {
@@ -93,7 +93,7 @@ variable "skip_final_snapshot" {
   description = "Skip RDS final snapshot on terraform destroy (true for free-tier lab cleanup)."
   type        = bool
   # Demo-grade default for disposable lab teardowns; set false in production.
-  default     = true
+  default = true
 }
 
 variable "s3_bucket_name" {
